@@ -293,6 +293,33 @@
     applyTheme();
   }
 
+  /* ================= portal import: send people to the hosted planner when this origin has no backend ================= */
+  // portal-import.js needs /api/portal on the same origin. A plain static server (python -m http.server) has none:
+  // then the import buttons open the hosted planner and carry the current profile + courses over in the URL.
+  let backend = null; // null = unknown, true/false after the probe
+  const pub = window.PLANNER_PUBLIC_URL || "";
+  const onHosted = () => pub && location.href.startsWith(pub.replace(/\/web\/?$/, ""));
+  if (window.PLANNER_API_BASE) backend = true;
+  else fetch("/api/portal/key", { cache: "no-store" }).then((r) => { backend = r.ok; markImport(); }).catch(() => { backend = false; markImport(); });
+  function hostedLink() {
+    const c = S.ctx(), p = c.profile;
+    const q = new URLSearchParams({ sem: p.semestersDone, cohort: p.cohort, intake: p.intake || "spring", track: p.track, max: p.maxCredits });
+    if (c.done.size) q.set("done", [...c.done].join(","));
+    return pub + "?" + q.toString() + "#courses";
+  }
+  function markImport() {
+    if (backend !== false || !pub || onHosted()) return;
+    document.querySelectorAll("[data-portal-import]").forEach((b) => { b.classList.add("import-ext"); b.title = "Opens the online planner, where portal import works"; });
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-portal-import]");
+    if (!b || backend !== false || !pub || onHosted()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    window.open(hostedLink(), "_blank", "noopener");
+    toast("🔐 Opening the online planner. Your profile and courses come along.");
+  }, true);
+  document.addEventListener("planner:render", () => markImport());
+
   /* ================= confetti ================= */
   function confetti(n) {
     if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
