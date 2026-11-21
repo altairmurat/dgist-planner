@@ -35,14 +35,14 @@
   }
   function applyProfile(p) {
     // set all fields first, then fire one change: app.js re-reads the whole form
-    ["track", "track2", "track2Mode", "cohort", "semestersDone", "maxCredits"].forEach((k) => { const el = $(k); if (el && p[k] != null) el.value = String(p[k]); });
+    ["track", "track2", "track2Mode", "cohort", "semestersDone", "maxCredits", "intake"].forEach((k) => { const el = $(k); if (el && p[k] != null) el.value = String(p[k]); });
     $("track").dispatchEvent(new Event("change", { bubbles: true }));
   }
   function setDone(codes) { setField("doneInput", codes.join(", "), "input"); }
 
   /* required courses a typical student of this track has passed after n semesters (Track Guide) */
   function standardPlan(c, profile, n) {
-    const idx = (g) => { const m = /^(\d)-(\d)$/.exec(g || ""); return m ? (m[1] - 1) * 2 + +m[2] : 99; };
+    const idx = (g) => { if (P.guideIndex && g) { const v = P.guideIndex(g); if (v) return v; } const m = /^(\d)-(\d)$/.exec(g || ""); return m ? (m[1] - 1) * 2 + +m[2] : 99; };
     const ev = P.evaluate(c.data, c.cat, profile, new Set(), {});
     const out = new Set();
     ev.needs.forEach((need) => {
@@ -97,11 +97,21 @@
         </details>`;
       canNext = !!p.track && (p.track2Mode === "none" || !p.track2Mode || !!p.track2);
     } else if (W.step === 1) {
-      const semLabel = (n) => n === 0 ? "Just starting" : `${Math.ceil(n / 2)}${["st", "nd", "rd", "th"][Math.min(3, Math.ceil(n / 2) - 1)]} year · ${n % 2 ? "spring done" : "fall done"}`;
+      const prof = { ...p, intake: p.intake === "fall" ? "fall" : "spring" };
+      const semLabel = (n) => {
+        if (n === 0) return "Just starting";
+        try { if (P.semesterTerm) return "through " + P.semesterTerm(prof, n).label; } catch (e) { /* older engine */ }
+        return `${Math.ceil(n / 2)}${["st", "nd", "rd", "th"][Math.min(3, Math.ceil(n / 2) - 1)]} year`;
+      };
       body = `<h2 class="wiz-title">Where are you now?</h2>
         <p class="wiz-sub">This sets your graduation rules and which courses fit your year.</p>
+        <div class="wiz-block"><div class="wiz-label">I am a…</div>
+          <div class="seg-cards">
+            <button type="button" class="seg-card ${prof.intake === "spring" ? "on" : ""}" data-wintake="spring"><span>🇰🇷</span><b>Korean student</b><small>My 1st semester was in spring</small></button>
+            <button type="button" class="seg-card ${prof.intake === "fall" ? "on" : ""}" data-wintake="fall"><span>🌏</span><b>International student</b><small>My 1st semester was in fall</small></button>
+          </div></div>
         <div class="wiz-block"><div class="wiz-label">I entered DGIST in</div>
-          <div class="chip-row">${[2023, 2024, 2025, 2026].map((y) => `<button type="button" class="chip-btn big ${+p.cohort === y ? "on" : ""}" data-cohort="${y}">${y}</button>`).join("")}</div></div>
+          <div class="chip-row">${[2023, 2024, 2025, 2026].map((y) => `<button type="button" class="chip-btn big ${+p.cohort === y ? "on" : ""}" data-cohort="${y}">${prof.intake === "fall" ? "Fall " : "Spring "}${y}</button>`).join("")}</div></div>
         <div class="wiz-block"><div class="wiz-label">Semesters I've finished</div>
           <div class="sem-grid">${[0, 1, 2, 3, 4, 5, 6, 7].map((n) => `<button type="button" class="sem-btn ${+p.semestersDone === n ? "on" : ""}" data-sem="${n}"><b>${n}</b><small>${semLabel(n)}</small></button>`).join("")}</div></div>
         <div class="wiz-block"><div class="wiz-label">Credits I want per semester <b class="wiz-val" id="wizCrVal">${p.maxCredits}</b></div>
@@ -115,6 +125,7 @@
       body = `<h2 class="wiz-title">Which courses have you passed?</h2>
         <p class="wiz-sub">Choose the easiest way. You can fix individual courses later in <b>My courses</b>.</p>
         <div class="opt-list">
+          <button type="button" class="opt-card opt-portal" data-portal-import><span class="opt-icon">🔐</span><span><b>Import from the DGIST portal</b><small>Log in once: courses, semester and intake are filled in for you. Password is encrypted, never stored.</small></span><span class="opt-go">→</span></button>
           ${+p.semestersDone > 0 ? opt("standard", "✨", "Use the standard plan", `Ticks the ${std.length} required courses the Track Guide puts in your first ${p.semestersDone} semester${+p.semestersDone === 1 ? "" : "s"}.`,
             `<div class="opt-extra chips">${std.map((x) => `<span class="chip">${esc(x)}</span>`).join("") || `<span class="muted">Nothing to add yet.</span>`}</div>`) : ""}
           ${opt("paste", "📋", "Paste from the portal", "Copy your course list and paste it. Course codes are found automatically.",
@@ -158,7 +169,8 @@
     if (e.target.id === "wizPaste") { W.paste = e.target.value; updatePasteInfo(); }
   }
   function onWizClick(e) {
-    const b = e.target.closest("[data-close],[data-next],[data-back],[data-track],[data-track2],[data-mode],[data-cohort],[data-sem],[data-cmode],[data-finish]");
+    if (e.target.closest("[data-portal-import]")) { closeWizard(); return; } // portal-import.js opens its own dialog
+    const b = e.target.closest("[data-close],[data-next],[data-back],[data-track],[data-track2],[data-mode],[data-cohort],[data-sem],[data-cmode],[data-finish],[data-wintake]");
     if (!b) return;
     const p = W.p, d = b.dataset;
     if ("close" in d) return closeWizard();
@@ -166,6 +178,7 @@
     if (d.mode) { p.track2Mode = d.mode; if (d.mode === "none") p.track2 = ""; }
     if (d.track2) p.track2 = d.track2;
     if (d.cohort) p.cohort = +d.cohort;
+    if (d.wintake) p.intake = d.wintake;
     if ("sem" in d) p.semestersDone = +d.sem;
     if (d.cmode) W.coursesMode = d.cmode;
     if ("back" in d) W.step = Math.max(0, W.step - 1);
@@ -210,13 +223,13 @@
   }, true);
 
   /* ---------- decorate static UI ---------- */
-  const TAB_ICONS = { overview: "🏠", courses: "📚", plan: "🗓️", roadmap: "🗺️", rooms: "🏫", data: "📂" };
+  const TAB_ICONS = { overview: "🏠", courses: "📚", plan: "🗓️", roadmap: "🗺️", map: "🧭", rooms: "🏫", data: "📂", settings: "⚙️" };
   function decorate() {
-    document.querySelectorAll(".tabs .tab").forEach((b) => {
+    document.querySelectorAll("[data-tab-btn]").forEach((b) => {
       const ic = TAB_ICONS[b.dataset.tabBtn];
       if (ic && !b.querySelector(".tab-ic")) b.insertAdjacentHTML("afterbegin", `<span class="tab-ic" aria-hidden="true">${ic}</span>`);
     });
-    const top = document.querySelector(".top-inner");
+    const top = $("navTools") || document.querySelector(".top-inner");
     if (top && !$("guideBtn")) {
       const b = document.createElement("button");
       b.id = "guideBtn"; b.type = "button"; b.className = "guide-btn"; b.innerHTML = `<span>✨</span> Setup guide`;

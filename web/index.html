@@ -10,151 +10,239 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="top-inner">
+  <div class="app">
+    <!-- ================= left navigation ================= -->
+    <aside class="nav" aria-label="Navigation">
       <a class="brand" href="#overview" data-goto="overview">
         <span class="logo">D</span>
         <span class="brand-text"><strong>DGIST Planner</strong><small>Plan your way to graduation</small></span>
       </a>
-      <!-- tab bar is inserted here by data.js -->
-      <span id="dataInfo" class="data-info"></span>
+      <div id="navSearch" class="nav-slot"></div>
+      <div class="nav-label">Plan</div>
+      <nav id="navTabs" class="nav-tabs"></nav>
+      <div class="nav-spacer"></div>
+      <div id="navBottom" class="nav-bottom">
+        <div class="nav-label">More</div>
+        <nav id="navBottomTabs" class="nav-tabs"></nav>
+        <div id="navTools" class="nav-tools"></div>
+        <button type="button" id="navMe" class="nav-me" data-goto="settings"></button>
+      </div>
+    </aside>
+
+    <!-- ================= content ================= -->
+    <div class="content">
+      <header class="topbar">
+        <div class="topbar-text">
+          <h1 id="pageTitle">Overview</h1>
+          <p id="pageSub" class="topbar-sub"></p>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-ghost" data-portal-import>🔐 Import from portal</button>
+          <span id="dataInfo" class="data-info"></span>
+        </div>
+      </header>
+
+      <div id="profileSummary" class="profile-summary"></div>
+
+      <main class="main">
+        <!-- ===== overview ===== -->
+        <div class="tab-panel" data-panel="overview" data-title="Overview" data-sub="Where you are and what's left until graduation">
+          <div id="hero" class="hero"><div class="skel skel-hero"></div><div class="skel-tiles"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>
+
+          <div class="charts">
+            <section class="card chart-card">
+              <div class="section-head">
+                <div><h2>Credit wheel</h2><p class="lead">Each slice is one requirement. Hover to see it, click to filter the checklist.</p></div>
+              </div>
+              <div id="wheel" class="wheel"></div>
+            </section>
+            <section class="card chart-card">
+              <div class="section-head">
+                <div><h2>Your trajectory</h2><p class="lead">Credits per semester (planned) and the climb to 130.</p></div>
+              </div>
+              <div id="trajectory" class="trajectory"></div>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="section-head">
+              <div>
+                <h2>Credit requirements</h2>
+                <p class="lead">130 credits in total: 58 basic + 72 advanced, with track rules for your enrollment year.</p>
+              </div>
+              <span id="gradBadge" class="badge"></span>
+            </div>
+            <div id="credits" class="bars"></div>
+          </section>
+
+          <section class="card">
+            <details id="needsBox" class="needs-box" open>
+              <summary>
+                <span class="summary-title">Required courses</span>
+                <span id="needsCount" class="pill"></span>
+                <span id="needsFilter" class="needs-filter"></span>
+              </summary>
+              <div id="needs" class="needs"></div>
+            </details>
+          </section>
+        </div>
+
+        <!-- ===== my courses ===== -->
+        <div class="tab-panel" data-panel="courses" data-title="My courses" data-sub="Tell the planner what you've already passed" hidden>
+          <section class="import-hero card">
+            <div class="ih-icon">🔐</div>
+            <div class="ih-text">
+              <h2>Import from the DGIST portal</h2>
+              <p class="lead">Log in once. Your passed courses, semester and intake are filled in automatically. Your password is encrypted in the browser and never stored.</p>
+            </div>
+            <button type="button" class="btn btn-lg" data-portal-import>Import my courses</button>
+          </section>
+
+          <div id="history" class="history"></div>
+
+          <div class="split">
+            <section class="card">
+              <h2>Paste your transcript</h2>
+              <p class="lead">Or copy course codes from anywhere and paste them here. Codes are picked out automatically.</p>
+              <textarea id="doneInput" rows="8" placeholder="BE101a, BS101, BS102a, GC101 …"></textarea>
+              <div id="doneInfo" class="done-info"></div>
+              <div id="doneChips" class="chips"></div>
+            </section>
+
+            <section class="card">
+              <h2>Or tick them one by one</h2>
+              <label class="search-field">
+                <span class="sr-only">Search courses</span>
+                <input id="search" type="search" placeholder="Search by code or title, e.g. CSE2 or linear algebra">
+              </label>
+              <div id="checklist" class="checklist"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- ===== next term ===== -->
+        <div class="tab-panel" data-panel="plan" data-title="Next semester" data-sub="Courses that fit: prerequisites done, likely to run, no time clashes" hidden>
+          <section class="card">
+            <div class="section-head">
+              <div>
+                <h2>Recommended for <span id="termLabel"></span></h2>
+                <p class="lead">Change a section, remove a course or add one below. Click any course code for details.</p>
+              </div>
+              <span id="planCredits" class="badge badge-lg"></span>
+            </div>
+            <div id="conflicts" class="conflicts" hidden></div>
+            <div class="table-wrap"><table class="picks">
+              <thead><tr><th>Course</th><th>Credits</th><th>Will it run?</th><th>Section · time · room</th><th>Why</th><th></th></tr></thead>
+              <tbody id="picks"></tbody>
+            </table></div>
+          </section>
+
+          <section class="card">
+            <div class="section-head"><h2>Weekly timetable</h2></div>
+            <div id="grid" class="grid"></div>
+          </section>
+
+          <div class="lists">
+            <section class="card list-card">
+              <details open>
+                <summary><span class="summary-title">Add a course</span> <span id="eligCount" class="pill"></span></summary>
+                <div id="eligible" class="mini-list"></div>
+              </details>
+            </section>
+            <section class="card list-card">
+              <details>
+                <summary><span class="summary-title">Unlikely this term</span> <span id="unlikelyCount" class="pill"></span></summary>
+                <div id="unlikely" class="mini-list"></div>
+              </details>
+            </section>
+            <section class="card list-card">
+              <details>
+                <summary><span class="summary-title">Blocked by prerequisites</span> <span id="blockedCount" class="pill"></span></summary>
+                <div id="blocked" class="mini-list"></div>
+              </details>
+            </section>
+          </div>
+        </div>
+
+        <!-- ===== settings ===== -->
+        <div class="tab-panel" data-panel="settings" data-title="Settings" data-sub="Your profile, appearance and data" hidden>
+          <section class="card">
+            <div class="section-head"><div><h2>Profile</h2><p class="lead">Everything in the planner follows these. Changes apply instantly.</p></div></div>
+
+            <div class="set-group">
+              <div class="set-label">I am a…</div>
+              <div class="seg-cards" id="intakeCards">
+                <button type="button" class="seg-card" data-intake="spring"><span>🇰🇷</span><b>Korean student</b><small>Started in spring</small></button>
+                <button type="button" class="seg-card" data-intake="fall"><span>🌏</span><b>International student</b><small>Started in fall</small></button>
+              </div>
+              <select id="intake" class="sr-only" tabindex="-1" aria-hidden="true">
+                <option value="spring">Spring intake (Korean)</option>
+                <option value="fall">Fall intake (International)</option>
+              </select>
+            </div>
+
+            <div class="profile-grid">
+              <label class="field field-wide">Track
+                <select id="track"></select>
+              </label>
+              <label class="field field-wide">2nd track
+                <select id="track2"></select>
+              </label>
+              <label class="field">As
+                <select id="track2Mode">
+                  <option value="none">—</option>
+                  <option value="major">2nd major</option>
+                  <option value="minor">minor</option>
+                </select>
+              </label>
+              <label class="field">Enrolled
+                <select id="cohort"></select>
+              </label>
+              <label class="field">Semesters done
+                <input id="semestersDone" type="number" min="0" max="12" step="1">
+              </label>
+              <label class="field">Max credits / term
+                <input id="maxCredits" type="number" min="12" max="21" step="1">
+              </label>
+              <label class="field">Plan for
+                <select id="target"></select>
+              </label>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head"><div><h2>Appearance</h2></div></div>
+            <div class="seg-cards" id="themeCards">
+              <button type="button" class="seg-card" data-theme-set="system"><span>🖥️</span><b>System</b><small>Follow your device</small></button>
+              <button type="button" class="seg-card" data-theme-set="light"><span>☀️</span><b>Light</b><small>Bright and clean</small></button>
+              <button type="button" class="seg-card" data-theme-set="dark"><span>🌙</span><b>Dark</b><small>Easy on the eyes</small></button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head"><div><h2>Your data</h2><p class="lead">Stored only in this browser.</p></div></div>
+            <div class="set-actions">
+              <button type="button" class="set-act" data-portal-import><span>🔐</span><b>Import from DGIST portal</b><small>Courses, semester and intake</small></button>
+              <button type="button" class="set-act" id="setGuide"><span>✨</span><b>Run setup guide again</b><small>Track, year, courses</small></button>
+              <button type="button" class="set-act" id="setExport"><span>💾</span><b>Export backup</b><small>Save your plan as a file</small></button>
+              <label class="set-act"><span>📥</span><b>Restore backup</b><small>Load a saved file</small><input id="setImport" type="file" accept=".json,application/json" class="sr-only"></label>
+              <button type="button" class="set-act danger" id="setReset"><span>🧹</span><b>Reset everything</b><small>Clear profile and courses</small></button>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head"><div><h2>Shortcuts</h2></div></div>
+            <div class="shortcuts">
+              <div><kbd>Ctrl</kbd> <kbd>K</kbd><span>Search any course or command</span></div>
+              <div><kbd>/</kbd><span>Quick search</span></div>
+              <div><kbd>Esc</kbd><span>Close panels</span></div>
+              <div><span class="kbd-click">Click a course code</span><span>Open its details</span></div>
+            </div>
+          </section>
+        </div>
+        <!-- Roadmap / Course map / Rooms / Data panels are added by roadmap.js, charts.js, timetable.js, data.js -->
+      </main>
     </div>
-  </header>
-
-  <div class="page">
-    <!-- ===== profile strip (always visible) ===== -->
-    <section class="profile card" aria-label="Profile">
-      <div class="profile-head">
-        <div>
-          <h2>Your profile</h2>
-          <p class="lead">Pick your track and where you are now. Everything below updates instantly and is saved in this browser.</p>
-        </div>
-      </div>
-      <div class="profile-grid">
-        <label class="field field-wide">Track
-          <select id="track"></select>
-        </label>
-        <label class="field field-wide">2nd track
-          <select id="track2"></select>
-        </label>
-        <label class="field">As
-          <select id="track2Mode">
-            <option value="none">—</option>
-            <option value="major">2nd major</option>
-            <option value="minor">minor</option>
-          </select>
-        </label>
-        <label class="field">Enrolled
-          <select id="cohort"></select>
-        </label>
-        <label class="field">Semesters done
-          <input id="semestersDone" type="number" min="0" max="12" step="1">
-        </label>
-        <label class="field">Max credits / term
-          <input id="maxCredits" type="number" min="12" max="21" step="1">
-        </label>
-        <label class="field">Plan for
-          <select id="target"></select>
-        </label>
-      </div>
-    </section>
-
-    <main class="main">
-      <!-- ===== 1. overview ===== -->
-      <div class="tab-panel" data-panel="overview" data-title="Overview">
-        <div id="hero" class="hero"><div class="skel skel-hero"></div><div class="skel-tiles"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>
-
-        <section class="card">
-          <div class="section-head">
-            <div>
-              <h2>Credit requirements</h2>
-              <p class="lead">130 credits in total: 58 basic + 72 advanced, with track rules for your enrollment year.</p>
-            </div>
-            <span id="gradBadge" class="badge"></span>
-          </div>
-          <div id="credits" class="bars"></div>
-        </section>
-
-        <section class="card">
-          <details id="needsBox" class="needs-box" open>
-            <summary>
-              <span class="summary-title">Required courses</span>
-              <span id="needsCount" class="pill"></span>
-            </summary>
-            <div id="needs" class="needs"></div>
-          </details>
-        </section>
-      </div>
-
-      <!-- ===== 2. completed courses ===== -->
-      <div class="tab-panel" data-panel="courses" data-title="My courses" hidden>
-        <div class="split">
-          <section class="card">
-            <h2>Paste your transcript</h2>
-            <p class="lead">Copy course codes from the portal and paste them here, in any format. Codes are picked out automatically.</p>
-            <textarea id="doneInput" rows="8" placeholder="BE101a, BS101, BS102a, GC101 …"></textarea>
-            <div id="doneInfo" class="done-info"></div>
-            <div id="doneChips" class="chips"></div>
-          </section>
-
-          <section class="card">
-            <h2>Or tick them one by one</h2>
-            <label class="search-field">
-              <span class="sr-only">Search courses</span>
-              <input id="search" type="search" placeholder="Search by code or title, e.g. CSE2 or linear algebra">
-            </label>
-            <div id="checklist" class="checklist"></div>
-          </section>
-        </div>
-      </div>
-
-      <!-- ===== 3. next term ===== -->
-      <div class="tab-panel" data-panel="plan" data-title="Next term" hidden>
-        <section class="card">
-          <div class="section-head">
-            <div>
-              <h2>Recommended for <span id="termLabel"></span></h2>
-              <p class="lead">Prerequisites are satisfied, the course is likely to run, and sections don't overlap. Change a section, remove a course or add one below.</p>
-            </div>
-            <span id="planCredits" class="badge badge-lg"></span>
-          </div>
-          <div id="conflicts" class="conflicts" hidden></div>
-          <div class="table-wrap"><table class="picks">
-            <thead><tr><th>Course</th><th>Credits</th><th>Will it run?</th><th>Section · time · room</th><th>Why</th><th></th></tr></thead>
-            <tbody id="picks"></tbody>
-          </table></div>
-        </section>
-
-        <section class="card">
-          <div class="section-head">
-            <h2>Weekly timetable</h2>
-          </div>
-          <div id="grid" class="grid"></div>
-        </section>
-
-        <div class="lists">
-          <section class="card list-card">
-            <details open>
-              <summary><span class="summary-title">Add a course</span> <span id="eligCount" class="pill"></span></summary>
-              <div id="eligible" class="mini-list"></div>
-            </details>
-          </section>
-          <section class="card list-card">
-            <details>
-              <summary><span class="summary-title">Unlikely this term</span> <span id="unlikelyCount" class="pill"></span></summary>
-              <div id="unlikely" class="mini-list"></div>
-            </details>
-          </section>
-          <section class="card list-card">
-            <details>
-              <summary><span class="summary-title">Blocked by prerequisites</span> <span id="blockedCount" class="pill"></span></summary>
-              <div id="blocked" class="mini-list"></div>
-            </details>
-          </section>
-        </div>
-      </div>
-      <!-- Roadmap / Rooms / Data panels are added by roadmap.js, timetable.js, data.js -->
-    </main>
   </div>
 
   <script src="../engine/engine.js"></script>
@@ -163,6 +251,8 @@
   <script src="timetable.js"></script>
   <script src="onboarding.js"></script>
   <script src="delight.js"></script>
+  <script src="charts.js"></script>
   <script src="app.js"></script>
+  <script src="portal-import.js"></script>
 </body>
 </html>

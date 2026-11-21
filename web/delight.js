@@ -18,8 +18,15 @@
   function applyTheme() {
     if (theme === "system") document.documentElement.removeAttribute("data-theme");
     else document.documentElement.setAttribute("data-theme", theme);
-    const b = $("themeBtn"); if (b) { const t = THEMES.find((x) => x[0] === theme); b.textContent = t[1]; b.title = t[2] + " (click to switch)"; }
+    const b = $("themeBtn"); if (b) { const t = THEMES.find((x) => x[0] === theme); b.innerHTML = `<span>${t[1]}</span><b>${t[2]}</b>`; b.title = t[2] + " (click to switch)"; }
+    document.querySelectorAll("[data-theme-set]").forEach((x) => x.classList.toggle("on", x.dataset.themeSet === theme));
   }
+  function setTheme(t) {
+    theme = THEMES.some((x) => x[0] === t) ? t : "system";
+    try { localStorage.setItem(THEME, theme); } catch (e) { /* ignore */ }
+    applyTheme();
+  }
+  window.PlannerTheme = { set: setTheme, get: () => theme };
   function cycleTheme() {
     theme = THEMES[(THEMES.findIndex((x) => x[0] === theme) + 1) % THEMES.length][0];
     try { localStorage.setItem(THEME, theme); } catch (e) { /* ignore */ }
@@ -31,7 +38,8 @@
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
   function headerButtons() {
     const top = document.querySelector(".top-inner");
-    if (!top || $("searchBtn")) return;
+    const searchSlot = $("navSearch") || top, toolSlot = $("navTools") || top;
+    if (!searchSlot || $("searchBtn")) return;
     const s = document.createElement("button");
     s.id = "searchBtn"; s.type = "button"; s.className = "search-btn";
     s.innerHTML = `<span class="sb-ic">🔍</span><span class="sb-text">Search courses</span><kbd>${isMac ? "⌘" : "Ctrl"} K</kbd>`;
@@ -39,9 +47,8 @@
     const t = document.createElement("button");
     t.id = "themeBtn"; t.type = "button"; t.className = "theme-btn";
     t.addEventListener("click", cycleTheme);
-    const guide = $("guideBtn");
-    top.insertBefore(s, guide || null);
-    top.appendChild(t);
+    if (searchSlot === top) { const guide = $("guideBtn"); top.insertBefore(s, guide || null); } else searchSlot.appendChild(s);
+    toolSlot.appendChild(t);
     applyTheme();
   }
   headerButtons();
@@ -244,6 +251,48 @@
     if (e.key === "Escape") { if ($("palette") && $("palette").classList.contains("show")) closePalette(); else if (drawerCode) closeCourse(); }
   });
 
+  /* ================= settings page ================= */
+  const STORE = "dgistPlanner.v1", HIST = "dgistPlanner.history.v1";
+  const KEYS = [STORE, HIST, "dgistPlanner.uploads.v1", "dgistPlanner.onboarded.v1", "dgistPlanner.tab", THEME];
+  document.addEventListener("click", (e) => {
+    const ts = e.target.closest("[data-theme-set]"); if (ts) { setTheme(ts.dataset.themeSet); toast(THEMES.find((x) => x[0] === theme)[2], "muted"); }
+    const ic = e.target.closest("[data-intake]");
+    if (ic && $("intake")) { $("intake").value = ic.dataset.intake; $("intake").dispatchEvent(new Event("change", { bubbles: true })); toast(ic.dataset.intake === "fall" ? "🌏 International: fall intake" : "🇰🇷 Korean: spring intake"); }
+    if (e.target.closest("#setGuide")) window.PlannerWizard && window.PlannerWizard.open();
+    if (e.target.closest("#setExport")) {
+      const dump = {}; KEYS.forEach((k) => { try { const v = localStorage.getItem(k); if (v != null) dump[k] = v; } catch (err) { /* ignore */ } });
+      const blob = new Blob([JSON.stringify({ app: "dgist-planner", version: 1, saved: new Date().toISOString(), data: dump }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "dgist-planner-backup.json";
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      toast("💾 Backup saved");
+    }
+    const rs = e.target.closest("#setReset");
+    if (rs) {
+      if (!rs.dataset.armed) { rs.dataset.armed = "1"; rs.querySelector("b").textContent = "Click again to reset"; setTimeout(() => { delete rs.dataset.armed; rs.querySelector("b").textContent = "Reset everything"; }, 3000); return; }
+      KEYS.forEach((k) => { try { localStorage.removeItem(k); } catch (err) { /* ignore */ } });
+      location.href = location.pathname;
+    }
+  });
+  document.addEventListener("change", (e) => {
+    if (e.target.id !== "setImport" || !e.target.files[0]) return;
+    e.target.files[0].text().then((txt) => {
+      const j = JSON.parse(txt);
+      if (!j || j.app !== "dgist-planner" || !j.data) throw new Error("not a planner backup");
+      Object.entries(j.data).forEach(([k, v]) => { if (KEYS.includes(k)) localStorage.setItem(k, v); });
+      toast("📥 Backup restored, reloading…"); setTimeout(() => location.reload(), 600);
+    }).catch((err) => toast("Could not restore: " + err.message, "muted"));
+  });
+  // portal-import.js fires this right before it reloads the page: keep the per-semester history
+  document.addEventListener("planner:portal-import", (e) => {
+    try { const res = e.detail && e.detail.result; if (res && res.terms) localStorage.setItem(HIST, JSON.stringify({ at: Date.now(), terms: res.terms, failed: res.failed || [], inProgress: res.inProgress || [] })); } catch (err) { /* ignore */ }
+    try { localStorage.setItem("dgistPlanner.onboarded.v1", "1"); } catch (err) { /* ignore */ }
+  });
+  function syncSettings(d) {
+    const fall = d && d.profile && d.profile.intake === "fall";
+    document.querySelectorAll("[data-intake]").forEach((x) => x.classList.toggle("on", (x.dataset.intake === "fall") === !!fall));
+    applyTheme();
+  }
+
   /* ================= confetti ================= */
   function confetti(n) {
     if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -293,6 +342,7 @@
 
   document.addEventListener("planner:render", (e) => {
     headerButtons();
+    syncSettings(e.detail);
     requestAnimationFrame(() => {
       const b = document.querySelector(".hero-ring-text b"); if (b) countUp(b, "ring");
       document.querySelectorAll(".tile-num").forEach((t, i) => countUp(t, "tile" + i));
