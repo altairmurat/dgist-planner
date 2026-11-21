@@ -129,3 +129,22 @@ test("roadmap: 2024 cohort CSE graduates within 8 terms", () => {
   const r = P.roadmap(data, cat, profile({ cohort: 2024, semestersDone: 0 }), new Set(), noExtra, term(2026, "spring"), 8);
   assert.ok(r.final.graduated, r.final.credits.filter((c) => !c.met).map((c) => `${c.id} ${c.have}/${c.need}`).join("; "));
 });
+
+test("roomForecast: 2027 Spring rooms from predicted sections", () => {
+  const f = P.roomForecast(cat, S2027);
+  const all = Object.values(f.rooms).flat();
+  assert.ok(all.length > 50);
+  const ds = (f.rooms["E7-242"] || []).filter((e) => e.code === "CSE203");
+  assert.ok(ds.length >= 1, "CSE203 in E7-242");
+  assert.ok(all.every((e) => e.status === "likely" || e.status === "possible"));
+  assert.ok(!all.some((e) => e.code === "CSE202"), "fall-only course not in spring forecast");
+  assert.ok(f.unplaced.some((u) => u.code === "EE302"));
+  for (const l of Object.values(f.rooms))
+    for (let i = 1; i < l.length; i++) assert.ok(P.DAYS.indexOf(l[i - 1].day) <= P.DAYS.indexOf(l[i].day));
+});
+
+test("regularity: CSE203 room/time", () => {
+  const r = P.regularity(cat, "CSE203");
+  assert.equal(r.terms, 1);
+  assert.equal(r.room, "E7-242");
+});

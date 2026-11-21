@@ -292,6 +292,30 @@
     return { terms: terms.length, room: topRoom ? topRoom[0] : null, roomTerms: topRoom ? topRoom[1].size : 0, time: topTime ? topTime[0] : null, timeTerms: topTime ? topTime[1].size : 0 };
   }
 
+  /* Predicted room occupancy for a term: every likely-running course's sections, grouped by room. */
+  function roomForecast(cat, target, opts) {
+    opts = opts || {};
+    const minProb = opts.minProb == null ? 0.3 : opts.minProb;
+    if (!target.label) target = normalizeSemester({ ...target, rows: [] });
+    const rooms = {}; const unplaced = [];
+    for (const code of Object.keys(cat.courses).sort()) {
+      const c = cat.courses[code];
+      if (c.pseudo) continue;
+      const p = predictOffering(cat, code, target);
+      if (!["confirmed", "likely", "possible"].includes(p.status) || p.prob < minProb) continue;
+      const slots = (p.sections || []).flatMap((sec) => sec.slots.map((sl) => ({ sec, sl })));
+      if (!slots.length) { unplaced.push({ code, title: c.title, status: p.status, prob: p.prob }); continue; }
+      for (const { sec, sl } of slots) {
+        const room = sl.room || "TBA";
+        (rooms[room] = rooms[room] || []).push({ code, sec: sec.sec, title: c.title, instructor: sec.instructor,
+          day: sl.day, start: sl.start, end: sl.end, status: p.status, prob: p.prob, basis: p.basis || null });
+      }
+    }
+    const di = (d) => { const i = DAYS.indexOf(d); return i < 0 ? 9 : i; };
+    Object.values(rooms).forEach((l) => l.sort((a, b) => di(a.day) - di(b.day) || toMin(a.start) - toMin(b.start) || a.code.localeCompare(b.code)));
+    return { term: target, rooms, unplaced };
+  }
+
   /* ---------------- Recommendation ---------------- */
   function prereqOk(c, has) { return (c.prereq || []).every((g) => g.some(has)); }
   function missingPrereqs(c, has) { return (c.prereq || []).filter((g) => !g.some(has)); }
@@ -472,7 +496,7 @@
     return { terms: out, final };
   }
 
-  const api = { parseSheetRows, buildCatalog, evaluate, planTerm, roadmap, predictOffering, regularity, nextTerms, sectionSig,
+  const api = { parseSheetRows, buildCatalog, evaluate, planTerm, roadmap, predictOffering, regularity, roomForecast, nextTerms, sectionSig,
     slotsConflict, bucketOf, makeHas, missingPrereqs, normalizeSemester, semId, semKey, semLabel, SEASON_LABEL, DAYS, toMin };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Planner = api;
 })(typeof window !== "undefined" ? window : globalThis);
