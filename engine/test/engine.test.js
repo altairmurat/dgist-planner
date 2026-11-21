@@ -148,3 +148,29 @@ test("regularity: CSE203 room/time", () => {
   assert.equal(r.terms, 1);
   assert.equal(r.room, "E7-242");
 });
+
+test("intake: spring (Korean) vs fall (international) semester -> term mapping", () => {
+  const kr = profile({ cohort: 2025, intake: "spring", semestersDone: 2 });
+  const intl = profile({ cohort: 2025, intake: "fall", semestersDone: 2 });
+  assert.equal(P.semesterTerm(kr, 1).id, "2025-spring");
+  assert.equal(P.semesterTerm(kr, 2).id, "2025-fall");
+  assert.equal(P.nextTermFor(kr).id, "2026-spring");
+  assert.equal(P.semesterTerm(intl, 1).id, "2025-fall");
+  assert.equal(P.semesterTerm(intl, 2).id, "2026-spring");
+  assert.equal(P.nextTermFor(intl).id, "2026-fall");
+  assert.equal(P.nextTermFor(profile({ semestersDone: 2 })).id, "2026-spring", "default intake = spring");
+  assert.deepEqual(P.semesterIndexOf(intl, term(2026, "spring")), { index: 2, grade: 1, half: 2, guide: "1-2" });
+  assert.equal(P.semesterIndexOf(kr, term(2026, "spring")).guide, "2-1");
+  assert.equal(P.semesterIndexOf(intl, term(2027, "spring")).guide, "2-2");
+  assert.equal(P.semesterIndexOf(intl, term(2025, "spring")).guide, null);
+  assert.equal(P.guideIndex("2-1"), 3);
+});
+
+test("intake: fall-intake roadmap from scratch still graduates", () => {
+  const p = profile({ cohort: 2025, intake: "fall", semestersDone: 0 });
+  const start = P.nextTermFor(p);
+  assert.equal(start.id, "2025-fall");
+  const r = P.roadmap(data, cat, p, new Set(), noExtra, start, 8);
+  assert.equal(r.terms[0].term.id, "2025-fall");
+  assert.ok(r.final.graduated, r.final.credits.filter((c) => !c.met).map((c) => `${c.id} ${c.have}/${c.need}`).join("; "));
+});

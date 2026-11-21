@@ -333,6 +333,30 @@
     return out;
   }
 
+  /* ---------------- Intake (Korean students start in spring, international in fall) ----------------
+     Semester index n is 1-based and counts regular semesters of study. guideSem "Y-S" is ordinal:
+     the S-th semester of year Y of study (1-1 = first semester, whatever the intake season).
+     Course offering predictions stay on the school calendar: intake does not change when a course runs. */
+  const intakeOf = (profile) => (profile && profile.intake === "fall" ? "fall" : "spring");
+  function semesterTerm(profile, n) {
+    const fall = intakeOf(profile) === "fall";
+    const k = (fall ? 1 : 0) + (n - 1); // spring-based offset
+    const year = (profile.cohort || 2025) + Math.floor(k / 2);
+    const season = k % 2 === 0 ? "spring" : "fall";
+    return { year, season, id: semId(year, season), key: semKey(year, season), label: semLabel(year, season), index: n };
+  }
+  function nextTermFor(profile) { return semesterTerm(profile, (profile.semestersDone || 0) + 1); }
+  /* which semester of study a calendar term is for this student: {index, grade, half, guide:"2-1"} (index < 1 = before enrollment) */
+  function semesterIndexOf(profile, term) {
+    const base = semesterTerm(profile, 1);
+    const ord = (t) => t.year * 2 + (t.season === "fall" ? 1 : 0); // regular terms only; summer/winter count as the preceding term
+    const s = term.season === "summer" ? "spring" : term.season === "winter" ? "fall" : term.season;
+    const index = ord({ year: term.year, season: s }) - ord(base) + 1;
+    const grade = Math.floor((index - 1) / 2) + 1, half = ((index - 1) % 2) + 1;
+    return { index, grade, half, guide: index >= 1 ? `${grade}-${half}` : null };
+  }
+  const guideIndex = (g) => { const m = /^(\d)-(\d)$/.exec(g || ""); return m ? (+m[1] - 1) * 2 + +m[2] : null; };
+
   /* Plan one term. done: Set of completed codes. Returns {picks, eligible, blocked}. */
   function planTerm(data, cat, profile, done, extra, target, opts) {
     opts = opts || {};
@@ -497,6 +521,7 @@
   }
 
   const api = { parseSheetRows, buildCatalog, evaluate, planTerm, roadmap, predictOffering, regularity, roomForecast, nextTerms, sectionSig,
+    semesterTerm, nextTermFor, semesterIndexOf, guideIndex,
     slotsConflict, bucketOf, makeHas, missingPrereqs, normalizeSemester, semId, semKey, semLabel, SEASON_LABEL, DAYS, toMin };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Planner = api;
 })(typeof window !== "undefined" ? window : globalThis);
