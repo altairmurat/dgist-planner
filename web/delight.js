@@ -383,8 +383,17 @@
     })(t0);
   }
 
+  // compact plan cards hide the reasons column: keep it as a hover tooltip on the card
+  function cardTips() {
+    document.querySelectorAll("#picks tr").forEach((tr) => {
+      const why = tr.children[4], sec = tr.children[3];
+      const inst = sec && sec.querySelector(".small") ? "Instructor: " + sec.querySelector(".small").textContent : "";
+      if (why) tr.title = [why.textContent.trim(), inst].filter(Boolean).join(" · ");
+    });
+  }
   document.addEventListener("planner:render", (e) => {
     headerButtons();
+    cardTips();
     syncSettings(e.detail);
 
     const ev = e.detail && e.detail.evaluation;
