@@ -27,6 +27,12 @@
     Object.keys(cat.courses).forEach(add);
     data.equiv.flat().forEach((c) => { if (!codeIndex[c.toLowerCase()]) add(c); });
     data.semesters.forEach((s) => s.rows.forEach((r) => { if (!codeIndex[r.code.toLowerCase()]) add(r.code); }));
+    // portal / pasted codes often drop the letter suffix (BS102 → BS102a): map the bare code to the current course
+    const canon = (c) => (cat.canonicalOf ? cat.canonicalOf(c) : c);
+    Object.keys(cat.courses).forEach((c) => {
+      const base = c.replace(/[a-z]+$/, "").toLowerCase();
+      if (base !== c.toLowerCase() && !codeIndex[base]) codeIndex[base] = canon(c);
+    });
   }
   function parseDone(text) {
     const found = [...String(text).matchAll(/[A-Za-z]{2,5}\s?\d{3}[A-Za-z]?/g)].map((m) => m[0].replace(/\s/, ""));
