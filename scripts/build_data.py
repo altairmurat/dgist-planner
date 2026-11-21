@@ -32,9 +32,22 @@ def find_semester_files():
     return [found[k] for k in sorted(found, key=lambda k: (int(k[:4]), SEASONS[k[5:]][0]))]
 
 
-SEMESTER_FILES = find_semester_files()
+def find_offering_files():
+    """data/offerings/<year>-<season>.json from scripts/fetch_offerings.py (complete; preferred over .xls)."""
+    found = {}
+    for path in glob.glob(os.path.join(DATA_DIR, "offerings", "*.json")):
+        m = re.match(r"^(\d{4})-(spring|summer|fall|winter)\.json$", os.path.basename(path))
+        if m:
+            year, season = int(m.group(1)), m.group(2)
+            found[f"{year}-{season}"] = (f"{year}-{season}", f"{year} {SEASONS[season][1]}", season, path)
+    return found
+
+
+XLS_FILES = {f[0]: f for f in find_semester_files()}
+JSON_FILES = find_offering_files()
+SEMESTER_FILES = [v for k, v in sorted({**XLS_FILES, **JSON_FILES}.items(), key=lambda kv: (int(kv[0][:4]), SEASONS[kv[0][5:]][0]))]
 if not SEMESTER_FILES:
-    sys.exit(f"no <year>-<season>_*.xls files in {DATA_DIR}")
+    sys.exit(f"no offerings in {DATA_DIR}")
 
 DAY_RE = re.compile(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(\d\d:\d\d)-(\d\d:\d\d)\(([^)]*)\)")
 CODE_RE = re.compile(r"\(([A-Z]{2,5}\d{3}[a-z]?)\)")
@@ -106,9 +119,30 @@ def load_semester(path):
     return rows
 
 
+def load_offerings_json(path):
+    """welcome.dgist list.do records -> Section rows (Thesis/URP/UGRP per-student sections skipped; the engine models UGRP itself)."""
+    rows = []
+    for v in json.load(open(path, encoding="utf-8"))["rows"]:
+        if (v.get("FELD_DETA_NM") or "") in ("Thesis", "URP", "UGRP"):  # per-student research sections
+            continue
+        g = lambda k: str(v.get(k) or "").strip()
+        prereq_raw = g("FORS_SBJT_INFM")
+        rows.append({
+            "code": g("SBJT_NO"), "sec": g("CLSS_NO"),
+            "title": re.sub(r"\s*-\s*EMI \(English-Medium Instruction\) course", "", g("SBJT_NM")).strip(),
+            "instructor": g("PROF_NM"), "dept": g("ASGN_SUST_NM"), "classification": g("CPTN_NM"),
+            "category": g("SBJT_L_NM"), "field": g("SBJT_FELD_NM"), "area": g("FELD_DETA_NM"),
+            "tracks": parse_tracks(g("TRACK_LIST")), "credits": float(g("PNT") or 0), "type": g("LT_PRAC_NM"),
+            "english": g("ENG_LT_YN") == "Y", "slots": parse_slots(g("TLSN_TIME")),
+            "prereqRaw": prereq_raw, "prereq": parse_prereq(prereq_raw), "remarks": g("REMK"),
+        })
+    return rows
+
+
 semesters = []
 for sid, label, season, path in SEMESTER_FILES:
-    semesters.append({"id": sid, "label": label, "season": season, "rows": load_semester(path)})
+    rows = load_offerings_json(path) if path.endswith(".json") else load_semester(path)
+    semesters.append({"id": sid, "label": label, "season": season, "rows": rows})
 
 # ---------------------------------------------------------------------------
 # Courses that exist in the curriculum PDFs but were not offered in either
@@ -274,6 +308,7 @@ data = {
     "generated": "2026-11-21",
     "sources": [
         *[f"{os.path.basename(f[3])} ({f[1]}) from welcome.dgist.ac.kr" for f in SEMESTER_FILES],
+        "data/offerings/*.json via scripts/fetch_offerings.py (welcome.dgist.ac.kr ucsqProfRespSbjtInq/list.do)",
         "School of Undergraduate Studies Curriculum (2026.07.07)",
         "Track Curriculum Guide (2025.04.07)",
     ],
