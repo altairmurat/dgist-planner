@@ -42,25 +42,44 @@
     return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r1} ${r1} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}L${x2.toFixed(2)} ${y2.toFixed(2)}A${r0} ${r0} 0 ${large} 0 ${x3.toFixed(2)} ${y3.toFixed(2)}Z`;
   }
   let wheelFilter = null;
+  /* "No bullshit" mode: only what is still open; slice size = credits still missing */
+  let noBS = false;
+  try { noBS = localStorage.getItem("dgistPlanner.nobs") === "1"; } catch (e) { /* ignore */ }
+  const missingCourses = (ev, c) => {
+    const pats = needGroupsFor(c);
+    return ev.needs.filter((n) => !n.met && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt)).map((n) => n.label);
+  };
   function drawWheel(d) {
     const host = $("wheel"); if (!host || !d.evaluation) return;
     const ev = d.evaluation;
-    const items = ev.credits.filter((c) => c.group !== "Totals" && c.need > 0);
+    const all = ev.credits.filter((c) => c.group !== "Totals" && c.need > 0);
+    const items = noBS ? all.filter((c) => c.have < c.need) : all;
+    const weight = (c) => noBS ? c.need - c.have : c.need;
     const total = ev.credits.find((c) => c.label === "Graduation total") || { have: ev.totals.total, need: 130 };
-    const sum = items.reduce((s, c) => s + c.need, 0) || 1;
+    const left = Math.max(0, total.need - total.have);
+    const toolbar = `<div class="w-toolbar"><button type="button" class="nobs-btn ${noBS ? "on" : ""}" id="nobsBtn" aria-pressed="${noBS}">
+        <span class="nobs-dot"></span>${noBS ? "🔥 No bullshit: only what's left" : "🔥 No bullshit"}</button>
+        <span class="muted small">${noBS ? `${items.length} of ${all.length} requirements still open` : "Show only what you still have to close"}</span></div>`;
+    if (noBS && !items.length) {
+      host.innerHTML = toolbar + `<div class="empty-chart">🎓 Nothing left. Every requirement is closed.</div>`;
+      $("nobsBtn").addEventListener("click", toggleNoBS);
+      return;
+    }
+    const sum = items.reduce((s, c) => s + weight(c), 0) || 1;
     const cx = 160, cy = 160, r0 = 78, r1 = 150, gap = 0.022;
     let a = -Math.PI / 2;
     const slices = items.map((c, i) => {
-      const span = (c.need / sum) * Math.PI * 2;
+      const span = (weight(c) / sum) * Math.PI * 2;
       const a0 = a + gap / 2, a1 = a + span - gap / 2; a += span;
-      const f = Math.min(1, c.have / c.need), h = hueOf(c);
+      const f = noBS ? 1 : Math.min(1, c.have / c.need), h = hueOf(c);
       return `<g class="w-slice ${c.met ? "met" : ""}" data-i="${i}" style="--h:${h}">
         <path class="w-bg" d="${sector(cx, cy, r0, r1, a0, a1)}"/>
         <path class="w-fill" d="${sector(cx, cy, r0, r0 + (r1 - r0) * f, a0, a1)}"/>
         ${c.met ? (() => { const [tx, ty] = polar(cx, cy, r1 - 13, (a0 + a1) / 2); return span > 0.25 ? `<text class="w-tick" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}">✓</text>` : ""; })() : ""}
       </g>`;
     }).join("");
-    host.innerHTML = `
+    host.classList.toggle("nobs", noBS);
+    host.innerHTML = toolbar + `
       <div class="wheel-svg">
         <svg viewBox="0 0 320 320" role="img" aria-label="Credits by requirement">
           ${slices}
@@ -69,24 +88,37 @@
         <div class="w-center" id="wCenter"></div>
       </div>
       <ul class="w-legend">${items.map((c, i) => `<li data-i="${i}" style="--h:${hueOf(c)}" class="${c.met ? "met" : ""} ${wheelFilter === c.label ? "on" : ""}">
-          <i></i><span class="wl-name">${esc(c.label)}</span><span class="wl-num">${c.have}<small>/${c.need}</small></span>
-          <span class="wl-bar"><b style="width:${Math.min(100, (c.have / c.need) * 100)}%"></b></span></li>`).join("")}</ul>`;
+          <i></i><span class="wl-name">${esc(c.label)}</span>${noBS ? `<span class="wl-num wl-left">${c.need - c.have}<small> cr left</small></span>` : `<span class="wl-num">${c.have}<small>/${c.need}</small></span>`}
+          <span class="wl-bar"><b style="width:${Math.min(100, (c.have / c.need) * 100)}%"></b></span>
+          ${noBS ? (() => { const m = missingCourses(ev, c); return m.length ? `<span class="wl-todo">${m.slice(0, 4).map((x) => `<em>${esc(x)}</em>`).join("")}${m.length > 4 ? `<em>+${m.length - 4} more</em>` : ""}</span>` : ""; })() : ""}</li>`).join("")}</ul>`;
     const center = (i) => {
       const el = $("wCenter"); if (!el) return;
-      if (i == null) { el.innerHTML = `<b>${total.have}</b><span>of ${total.need} credits</span><small>${Math.round((total.have / total.need) * 100)}% done</small>`; return; }
+      if (i == null) {
+        el.innerHTML = noBS ? `<b>${left}</b><span>credits left</span><small>${items.length} requirement${items.length === 1 ? "" : "s"} open</small>`
+          : `<b>${total.have}</b><span>of ${total.need} credits</span><small>${Math.round((total.have / total.need) * 100)}% done</small>`;
+        return;
+      }
       const c = items[i];
-      el.innerHTML = `<b style="color:hsl(${hueOf(c)} 70% 45%)">${c.have}<em>/${c.need}</em></b><span>${esc(c.label)}</span><small>${c.met ? "✓ complete" : `${c.need - c.have} cr to go`}</small>`;
+      el.innerHTML = noBS ? `<b style="color:hsl(${hueOf(c)} 70% 45%)">${c.need - c.have}</b><span>${esc(c.label)}</span><small>cr left · ${c.have}/${c.need} done</small>`
+        : `<b style="color:hsl(${hueOf(c)} 70% 45%)">${c.have}<em>/${c.need}</em></b><span>${esc(c.label)}</span><small>${c.met ? "✓ complete" : `${c.need - c.have} cr to go`}</small>`;
     };
     center(null);
     const hl = (i) => {
       host.querySelectorAll("[data-i]").forEach((x) => x.classList.toggle("hl", i != null && +x.dataset.i === i));
       host.classList.toggle("focus", i != null); center(i);
     };
+    $("nobsBtn").addEventListener("click", toggleNoBS);
     host.querySelectorAll("[data-i]").forEach((x) => {
       x.addEventListener("mouseenter", () => hl(+x.dataset.i));
       x.addEventListener("mouseleave", () => hl(null));
       x.addEventListener("click", () => filterNeeds(items[+x.dataset.i]));
     });
+  }
+  function toggleNoBS() {
+    noBS = !noBS;
+    try { localStorage.setItem("dgistPlanner.nobs", noBS ? "1" : "0"); } catch (e) { /* ignore */ }
+    if (last) drawWheel(last);
+    toast(noBS ? "🔥 Only what's left" : "Showing all requirements", noBS ? "" : "muted");
   }
   function filterNeeds(c) {
     wheelFilter = c && wheelFilter !== c.label ? c.label : null;
