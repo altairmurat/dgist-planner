@@ -26,7 +26,7 @@ ANTHROPIC_API_KEY in env or ~/.anthropic.env). The course catalog is the system 
 JSON schema, and actions are validated against the catalog before they are returned. No key -> 503 and the UI uses
 its offline fallback. Limits: 20 requests / 10 min per IP, 20 messages x 2000 chars.
 """
-import argparse, base64, hashlib, json, os, secrets, sys, threading, time
+import argparse, base64, hashlib, json, os, re, secrets, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -686,7 +686,8 @@ def _assist_catalog():
             "a 2nd major 27, a minor 18 (at most 6 shared credits); UGRP 6 cr, internship 1 cr, non-track/convergence 6 cr. "
             "For 2025+ entrants AI Basics (BE201 = CSE204) counts as CSE track credit. Korean students start in spring, "
             "international students in fall; guide 'Y-S' = S-th semester of year Y of study.\n"
-            "Answer briefly and concretely, in the language the student writes in. Use only course codes from the catalog. "
+            "Answer briefly and concretely, in the language given in <reply_language>. Use only course codes from the catalog. "
+            "Respect 'seasons offered': do not recommend a course for a term whose season it is not offered in. "
             "Courses in completed or completed_equivalents are done: never recommend them or a course marked 'same course as' one of them. "
             "Never suggest a course whose prerequisites the student has not completed or planned earlier. "
             "When the student asks you to change their plan or profile, return actions: add/remove a course code for the "
@@ -802,8 +803,11 @@ def _assistant(body, ip):
         "target_term": str(ctx.get("target", ""))[:40],
         "current_plan": _strs(ctx.get("plan"), 30),
     }, ensure_ascii=False, sort_keys=True)
+    # reply language = the script of the question (lite models drift otherwise)
+    q = msgs[-1]["content"]
+    lang = "Korean" if re.search(r"[가-힣]", q) else "Russian" if re.search(r"[а-яА-ЯёЁ]", q) else "English"
     # volatile student context goes into the last user turn, after the cached catalog prefix
-    msgs[-1] = {"role": "user", "content": f"<student_context>{context_text}</student_context>\n\n{msgs[-1]['content']}"}
+    msgs[-1] = {"role": "user", "content": f"<student_context>{context_text}</student_context>\n<reply_language>{lang}</reply_language>\n\n{q}"}
     system = _assist_catalog()  # also fills _assist["equiv"] used below on the next request
     ckey = hashlib.sha256(json.dumps([system, msgs], ensure_ascii=False).encode()).hexdigest()
     with lock:
