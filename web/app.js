@@ -137,6 +137,14 @@
   }
 
   /* searchable checklist grouped by area; ticking edits the paste box */
+  // tag courses whose credit goes somewhere other than their table category for this profile
+  function countsAs(c) {
+    if (!P.bucketOf) return "";
+    const b = P.bucketOf(c, state.profile);
+    const short = (n) => ((data.tracks[n] || {}).short || n);
+    if ((b === "track" || b === "track2") && c.category === "Basic") return ` <span class="counts">→ ${esc(short(b === "track" ? state.profile.track : state.profile.track2))} major</span>`;
+    return "";
+  }
   function renderChecklist(done) {
     const has = P.makeHas(cat, done);
     const q = $("search").value.trim().toLowerCase();
@@ -145,7 +153,7 @@
     list.forEach((c) => (groups[c.area || "Other"] = groups[c.area || "Other"] || []).push(c));
     const order = Object.keys(groups).sort((a, b) => AREA_ORDER(a) - AREA_ORDER(b) || a.localeCompare(b));
     $("checklist").innerHTML = order.map((g) => `<h3>${esc(g)}</h3>` + groups[g].sort((a, b) => a.code.localeCompare(b.code)).map((c) =>
-      `<label class="check"><input type="checkbox" data-tick="${esc(c.code)}" ${has(c.code) ? "checked" : ""}><span class="code">${esc(c.code)}</span><span>${esc(c.title)} <span class="muted">${c.credits}</span></span></label>`).join("")).join("")
+      `<label class="check"><input type="checkbox" data-tick="${esc(c.code)}" ${has(c.code) ? "checked" : ""}><span class="code">${esc(c.code)}</span><span>${esc(c.title)} <span class="muted">${c.credits}</span>${countsAs(c)}</span></label>`).join("")).join("")
       || `<div class="muted small">No matches</div>`;
   }
   const AREAS = ["Mathematics", "Physics", "Chemistry", "Biology", "Computer Engineering", "Engineering Selection", "Writing·Reading", "English", "Major Advanced", "Track", "Non-Track/Convergence", "Internship"];

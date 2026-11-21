@@ -997,3 +997,6 @@ body { background: var(--bg); }
 .wl-name { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; }
 .data-info { white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 640px) { .wheel-svg { flex-basis: 100%; width: 100% !important; height: auto !important; aspect-ratio: 1; } }
+
+.tag-counts { background: var(--accent-soft); color: var(--accent-fg); }
+.check .counts { font-size: 12px; font-weight: 700; color: var(--accent-fg); background: var(--accent-soft); padding: 1px 7px; border-radius: 6px; margin-left: 4px; white-space: nowrap; }
