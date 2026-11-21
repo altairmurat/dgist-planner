@@ -110,7 +110,13 @@
     // research pseudo-courses (codes not published in the offered-course tables)
     courses.UGRP1 = { code: "UGRP1", title: "UGRP I", credits: 3, category: "Advanced", field: "Research", area: "UGRP", tracks: [], prereq: [], offerings: {}, guide: "3-1", level: 3, pseudo: true };
     courses.UGRP2 = { code: "UGRP2", title: "UGRP II", credits: 3, category: "Advanced", field: "Research", area: "UGRP", tracks: [], prereq: [["UGRP1"]], offerings: {}, guide: "3-2", level: 3, pseudo: true };
-    return { semesters, courses, equivOf };
+    // canonical code of an equivalence class = the alias offered most recently (old codes stay for history/"done")
+    const lastKey = (c) => { const ids = Object.keys((courses[c] || {}).offerings || {}); return ids.length ? Math.max(...ids.map((id) => semesters.find((s) => s.id === id).key)) : (courses[c] && courses[c].curriculumOnly ? 1 : 0); };
+    const canonicalOf = (code) => {
+      const cls = equivOf(code).filter((c) => courses[c]);
+      return cls.length ? cls.reduce((best, c) => (lastKey(c) > lastKey(best) || (lastKey(c) === lastKey(best) && c < best) ? c : best), cls[0]) : code;
+    };
+    return { semesters, courses, equivOf, canonicalOf };
   }
 
   /* ---------------- Profile helpers ---------------- */
@@ -260,6 +266,12 @@
       return secs ? { prob: 1, status: "confirmed", sections: secs, basis: target.id } : { prob: 0, status: "not offered", sections: [] };
     }
     const same = cat.semesters.filter((s) => s.season === target.season && s.key < target.key);
+    const offeredIds = Object.keys(c.offerings);
+    if (offeredIds.length && cat.semesters.length) {
+      const latestYear = cat.semesters[cat.semesters.length - 1].year;
+      const lastYear = Math.max(...offeredIds.map((id) => parseInt(id, 10)));
+      if (lastYear < latestYear - 1) return { prob: 0.05, status: "unlikely", sections: [], history: `not offered since ${lastYear}` };
+    }
     const hits = same.filter((s) => c.offerings[s.id]);
     if (same.length) {
       if (hits.length) {
@@ -394,6 +406,7 @@
     for (const code of Object.keys(cat.courses)) {
       const c = cat.courses[code];
       if (has(code) || excluded.has(code)) continue;
+      if (cat.canonicalOf && cat.canonicalOf(code) !== code) continue; // old alias of a current course
       if (c.pseudo && grade < 3) continue;
       const b = bucketOf(c, profile);
       if (["urp", "thesis"].includes(b)) continue; // planned manually
@@ -441,7 +454,7 @@
       } else if (c.level > grade + 1) score -= 25;
       if (!prereqOk(c, has)) { if (score > 20) blocked.push({ code, c, missing: missingPrereqs(c, has), score }); continue; }
       const raw = score;
-      score *= pred.prob;
+      score *= 0.4 + 0.6 * pred.prob; // keep rotating electives (prob 0.25-0.5) in play, still prefer regular ones
       if (pred.status === "unlikely" && !force.has(code)) { if (raw > 20) unlikely.push({ code, c, score: raw, reasons: [...new Set(reasons)], pred, bucket: b }); continue; }
       if (force.has(code)) { score = Math.max(score, raw, 1000); reasons.unshift("Forced by user"); }
       if (score <= 5) continue;

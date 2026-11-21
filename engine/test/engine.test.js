@@ -73,11 +73,24 @@ test("planTerm: CSE 2025, after 1st year, 2027 Spring", () => {
   assert.ok(codes.includes("BS203a") || cat.courses.BS203a.offerings["2026-spring"] === undefined, "Linear Algebra");
 });
 
-test("predictOffering: CSE202 only in Fall table -> unlikely in 2027 Spring", () => {
+test("predictOffering: CSE202 (fall course, ran once in spring 2024) is not likely in 2027 Spring", () => {
   const p = P.predictOffering(cat, "CSE202", S2027);
-  assert.equal(p.status, "unlikely");
+  assert.ok(["possible", "unlikely"].includes(p.status), p.status);
+  assert.ok(p.prob <= 0.25, String(p.prob));
   assert.equal(P.predictOffering(cat, "CSE202", term(2027, "fall")).status, "likely");
   assert.equal(P.predictOffering(cat, "CSE202", term(2026, "fall")).status, "confirmed");
+});
+
+test("predictOffering: courses not offered in the last two years are unlikely", () => {
+  const latest = cat.semesters[cat.semesters.length - 1].year;
+  const old = Object.values(cat.courses).find((c) => !c.pseudo && Object.keys(c.offerings).length && Math.max(...Object.keys(c.offerings).map((id) => parseInt(id, 10))) < latest - 1);
+  if (old) assert.equal(P.predictOffering(cat, old.code, S2027).status, "unlikely", old.code);
+});
+
+test("catalog: old aliases map to the current code", () => {
+  assert.equal(cat.canonicalOf("BS203"), "BS203a");
+  const r = P.planTerm(data, cat, profile(), new Set(FIRST_YEAR), noExtra, term(2026, "fall"), {});
+  assert.ok(!r.eligible.some((e) => cat.canonicalOf(e.code) !== e.code), "only canonical codes are suggested");
 });
 
 test("planTerm: unlikely courses go to unlikely[], opts.force puts them back", () => {
@@ -95,12 +108,11 @@ test("planTerm: UGRP not suggested once 6 cr are entered manually", () => {
   assert.ok(!r.eligible.some((p) => p.bucket === "ugrp"));
 });
 
-test("predictOffering: curriculum-only EE302 follows the curriculum guide, never SM sections", () => {
-  const p = P.predictOffering(cat, "EE302", S2027);
-  assert.equal(p.status, "possible");
-  assert.deepEqual(p.sections, []);
+test("predictOffering: EE302 runs in fall (real offering data, not Semiconductor-dept SM sections)", () => {
+  assert.ok(!cat.courses.EE302.curriculumOnly);
+  assert.equal(P.predictOffering(cat, "EE302", term(2027, "fall")).status, "likely");
+  assert.equal(P.predictOffering(cat, "EE302", S2027).status, "unlikely");
   assert.ok(!cat.courses.SM303 && !cat.courses.SM203a, "Semiconductor-dept codes are not in the catalog");
-  assert.equal(P.predictOffering(cat, "EE302", term(2027, "fall")).status, "unlikely");
 });
 
 for (const track of Object.keys(data.tracks)) {
@@ -134,19 +146,20 @@ test("roomForecast: 2027 Spring rooms from predicted sections", () => {
   const f = P.roomForecast(cat, S2027);
   const all = Object.values(f.rooms).flat();
   assert.ok(all.length > 50);
-  const ds = (f.rooms["E7-242"] || []).filter((e) => e.code === "CSE203");
-  assert.ok(ds.length >= 1, "CSE203 in E7-242");
+  const ds = all.filter((e) => e.code === "CSE203");
+  assert.ok(ds.length >= 1, "CSE203 has a predicted room");
   assert.ok(all.every((e) => e.status === "likely" || e.status === "possible"));
   assert.ok(!all.some((e) => e.code === "CSE202"), "fall-only course not in spring forecast");
-  assert.ok(f.unplaced.some((u) => u.code === "EE302"));
+  assert.ok(f.unplaced.every((u) => !all.some((e) => e.code === u.code)), "unplaced = no section data");
   for (const l of Object.values(f.rooms))
     for (let i = 1; i < l.length; i++) assert.ok(P.DAYS.indexOf(l[i - 1].day) <= P.DAYS.indexOf(l[i].day));
 });
 
 test("regularity: CSE203 room/time", () => {
   const r = P.regularity(cat, "CSE203");
-  assert.equal(r.terms, 1);
-  assert.equal(r.room, "E7-242");
+  assert.ok(r.terms >= 4, String(r.terms));
+  assert.ok(r.room && r.roomTerms >= 2, JSON.stringify(r));
+  assert.ok(r.time && r.timeTerms >= 1);
 });
 
 test("intake: spring (Korean) vs fall (international) semester -> term mapping", () => {
