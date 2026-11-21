@@ -129,7 +129,7 @@ def api_start(body, ip):
     except ft.AuthError as e:
         raise ApiError(401, str(e))
     except Exception as e:  # network / IMAP; never echo request data
-        raise ApiError(502, f"{type(e).__name__}: {str(e)[:160]}")
+        raise ApiError(503, f"{type(e).__name__}: {str(e)[:160]}")
     finally:
         del pwd
         d.clear()
@@ -163,11 +163,11 @@ def api_code(body, ip):
     except Exception as e:
         with lock:
             sessions.pop(sid, None)
-        raise ApiError(502, f"{type(e).__name__}: {str(e)[:160]}")
+        raise ApiError(503, f"{type(e).__name__}: {str(e)[:160]}")
     try:
         return {"done": True, "result": finish(s["portal"])}
     except Exception as e:
-        raise ApiError(502, f"logged in, but could not read the course list: {str(e)[:160]}")
+        raise ApiError(503, f"logged in, but could not read the course list: {str(e)[:160]}")
     finally:
         with lock:
             sessions.pop(sid, None)
@@ -310,7 +310,7 @@ GEMINI_SCHEMA = {  # Gemini responseSchema (OpenAPI subset) mirroring ASSIST_SCH
             "properties": {
                 "type": {"type": "STRING", "enum": ["add", "remove", "set"]},
                 "code": {"type": "STRING"},
-                "field": {"type": "STRING", "enum": ["", "track2", "track2Mode", "maxCredits", "seasonal"]},
+                "field": {"type": "STRING", "enum": ["none", "track2", "track2Mode", "maxCredits", "seasonal"]},  # Gemini: no empty enum values
                 "value": {"type": "STRING"},
             },
             "required": ["type", "code", "field", "value"],
@@ -332,13 +332,13 @@ def _ask_gemini(key, system, msgs):
         r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                        headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=60)
     except httpx.HTTPError:
-        raise ApiError(502, "could not reach the AI service")
+        raise ApiError(503, "could not reach the AI service")
     if r.status_code == 429:
         raise ApiError(429, "the AI service is busy, try again in a minute")
     if r.status_code in (401, 403):
         raise ApiError(503, "assistant is not configured (bad API key)")
     if r.status_code >= 400:
-        raise ApiError(502, f"AI service error {r.status_code}")
+        raise ApiError(503, f"AI service error {r.status_code}")
     d = r.json()
     cand = (d.get("candidates") or [{}])[0]
     if cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST") or not cand.get("content"):
@@ -395,7 +395,7 @@ def _assist_catalog():
             "When the student asks you to change their plan or profile, return actions: add/remove a course code for the "
             "next-term plan, or set a profile field (track2 = full track name or empty, track2Mode = none|major|minor, "
             "maxCredits = 12..21, seasonal = true|false). Return no actions when you are only answering a question. "
-            "For a set action, put the value as a string. For add/remove leave field and value empty; for set leave code empty.\n\n"
+            "For a set action, put the value as a string. For add/remove set field to \"none\" and leave value empty; for set leave code empty.\n\n"
             f"TRACKS:\n{track_rules}\n\nCATALOG (code | title | credits | category/area | tracks (* = primary) | prereq | seasons offered | guide):\n"
             + "\n".join(lines)
         )
@@ -411,7 +411,7 @@ ASSIST_SCHEMA = {
             "properties": {
                 "type": {"type": "string", "enum": ["add", "remove", "set"]},
                 "code": {"type": "string"},
-                "field": {"type": "string", "enum": ["", "track2", "track2Mode", "maxCredits", "seasonal"]},
+                "field": {"type": "string", "enum": ["", "none", "track2", "track2Mode", "maxCredits", "seasonal"]},
                 "value": {"type": "string"},
             },
             "required": ["type", "code", "field", "value"],
@@ -496,9 +496,9 @@ def api_assistant(body, ip):
     except anthropic.AuthenticationError:
         raise ApiError(503, "assistant is not configured (bad API key)")
     except anthropic.APIStatusError as e:
-        raise ApiError(502, f"AI service error {e.status_code}")
+        raise ApiError(503, f"AI service error {e.status_code}")
     except anthropic.APIConnectionError:
-        raise ApiError(502, "could not reach the AI service")
+        raise ApiError(503, "could not reach the AI service")
     if resp.stop_reason == "refusal":
         return {"reply": "Sorry, I can't help with that. Ask me about courses, requirements or your plan.", "actions": []}
     text = next((b.text for b in resp.content if b.type == "text"), "")
