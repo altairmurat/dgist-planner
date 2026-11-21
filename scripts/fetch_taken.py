@@ -71,6 +71,7 @@ class Portal:
                               transport=httpx.HTTPTransport(http2=True, retries=1), event_hooks=hooks)
         self.user = ""
         self.student_no = ""
+        self.debug = debug
 
     def _sync_cookies(self):
         """Promote host-only *.dgist.ac.kr cookies to .dgist.ac.kr (SSO hops between subdomains need them)."""
@@ -155,8 +156,12 @@ class Portal:
         if not token:
             m = re.search(r"\b(ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b", r.text)
             token = m.group(1) if m else ""
-        if not token:
-            raise AuthError("2FA code rejected (wrong or expired code)")
+        msg = str(j.get("resultMessage") or j.get("message") or "")
+        if self.debug:
+            print(f"  2FA result: success={j.get('success')} code={j.get('resultCode') or j.get('code')} msg={re.sub(r'<[^>]+>', ' ', msg)[:120]} token={'yes' if token else 'no'}", file=sys.stderr)
+        if j.get("success") is False or str(j.get("responseStatus", "")).upper() == "FAIL" or any(w in msg for w in ("불일치", "만료", "실패", "초과")):
+            raise AuthError(f"2FA code rejected: {re.sub(r'<[^>]+>', ' ', msg).strip() or 'wrong or expired code'}")
+        # like dgist-sdk: continue even without a token in the body (it may live in cookies)
         time.sleep(1.0)
         f = hidden_inputs(self.s.post(f"{ISIGN}/authentication/iat/loginProcess", data={"token": token, "agentId": AUTH_AGENT}, timeout=20,
                                       headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": AUTH, "Referer": f"{AUTH}/"}).text)
@@ -173,14 +178,24 @@ class Portal:
         f3 = hidden_inputs(self.s.post(f"{PORTAL}/sso/agentProc.jsp", timeout=20,
                                        headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": ISIGN, "Referer": f"{ISIGN}/"}).text)
         self._sync_cookies()
-        r = self.s.post(f"{PORTAL}/j_spring_security_check", timeout=20,
+        r = self.s.post(f"{PORTAL}/j_spring_security_check", timeout=20, follow_redirects=False,
                         headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": PORTAL, "Referer": f"{PORTAL}/sso/agentProc.jsp"},
                         data={"j_username": f3.get("j_username", self.user), "j_division": f3.get("j_division", "DGISTSSO"),
                               "j_password": urllib.parse.unquote(f3.get("j_password", "")), "j_selection": f3.get("j_selection", "CMN06.06CMN59.01"),
                               "j_language": f3.get("j_language", "ko")})
-        u = str(r.url).lower()
-        if "error" in u or ("login" in u and "loginproc" not in u):
-            raise AuthError(f"portal rejected the session (ended at {r.url})")
+        # like dgist-sdk: follow the redirects by hand and ignore the last hop (it can point to an internal host)
+        loc = r.headers.get("location", "")
+        if r.is_redirect:
+            if "error" in loc.lower() or ("login" in loc.lower() and "loginproc" not in loc.lower()):
+                raise AuthError(f"portal rejected the session (redirect to {loc})")
+            try:
+                r2 = self.s.get(loc if loc.startswith("http") else PORTAL + loc, follow_redirects=False, timeout=20)
+                if r2.is_redirect:
+                    loc2 = r2.headers.get("location", "")
+                    self.s.get(loc2 if loc2.startswith("http") else PORTAL + loc2, timeout=20)
+            except httpx.HTTPError:
+                pass
+        self._sync_cookies()
 
     # ---- step 3: stud.dgist.ac.kr ----------------------------------------------
     def _stud_ok(self, html):
@@ -193,8 +208,11 @@ class Portal:
         return ok
 
     def stud_session(self):
-        if self._stud_ok(self.s.get(f"{STUD}/sch/student/main.do?language=en", timeout=20).text):
-            return
+        try:
+            if self._stud_ok(self.s.get(f"{STUD}/sch/student/main.do?language=en", timeout=20).text):
+                return
+        except httpx.ConnectError:
+            pass
         d = hidden_inputs(self.s.post(f"{ISIGN}/login.html", data={"agentId": STUD_AGENT}, timeout=20).text)
         d = hidden_inputs(self.s.post(f"{STUD}/sso/checkauth.jsp", data=d, timeout=20).text)
         d = hidden_inputs(self.s.post(f"{ISIGN}/token/saveToken.html", data=d, timeout=20).text)
@@ -203,7 +221,10 @@ class Portal:
             "j_username": f.get("j_username", self.user), "j_division": f.get("j_division", "DGISTSSO"),
             "j_password": urllib.parse.unquote(f.get("j_password", "")), "j_selection": f.get("j_selection", "CMN06.06CMN59.01"),
             "j_language": f.get("j_language", "en")})
-        self.s.get(f"{STUD}/sso/loginProc.jsp", timeout=20)
+        try:
+            self.s.get(f"{STUD}/sso/loginProc.jsp", timeout=20)
+        except httpx.ConnectError:
+            pass
         if not self._stud_ok(self.s.get(f"{STUD}/sch/student/main.do?language=en", timeout=20).text):
             raise AuthError("could not open a stud.dgist.ac.kr session")
         self._sync_cookies()
@@ -354,6 +375,8 @@ def main():
 
     cohort = int(p.student_no[:4]) if p.student_no[:4].isdigit() else None
     res["cohort"] = cohort
+    first = next((t for t in res["terms"] if t["season"] in ("spring", "fall")), None)
+    res["intake"] = first["season"] if first else "spring"  # international students start in fall
     if a.json:
         with open(a.json, "w") as f:
             json.dump(res, f, ensure_ascii=False, indent=1)
@@ -367,6 +390,7 @@ def main():
     q = {"done": ",".join(res["done"]), "sem": res["semestersDone"]}
     if cohort:
         q["cohort"] = cohort
+    q["intake"] = res["intake"]
     print(f"\nopen: {a.web}?{urllib.parse.urlencode(q, safe=',')}")
 
 
