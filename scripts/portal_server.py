@@ -432,6 +432,9 @@ class Handler(SimpleHTTPRequestHandler):
         sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
     def end_headers(self):
+        if not self.path.startswith("/api/"):
+            # app files change with every merge: always revalidate (cheap 304 via Last-Modified), never serve stale JS
+            self.send_header("Cache-Control", "no-cache")
         if self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
             o = self._cors_origin()
