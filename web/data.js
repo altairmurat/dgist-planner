@@ -76,11 +76,63 @@
   let tmr;
   document.addEventListener("planner:render", (e) => {
     const d = e.detail || {};
+    try { renderHero(d); } catch (err) { console.error(err); }
     live = { profile: d.profile, done: new Set(d.done || []), extra: d.extra, termId: d.term && d.term.id };
     clearTimeout(tmr); tmr = setTimeout(notify, 30); // coalesce bursts; app.js render stays snappy
   });
   const soon = () => { clearTimeout(tmr); tmr = setTimeout(notify, 400); };
   window.addEventListener("storage", (e) => { if (e.key === STORE || e.key === UPLOADS) { if (e.key === UPLOADS && baseData) rebuild(); soon(); } });
+
+  /* ---------- overview hero: donut + key numbers ---------- */
+  function ring(have, need, size) {
+    const r = 42, c = 2 * Math.PI * r, f = Math.max(0, Math.min(1, need ? have / need : 0));
+    return `<svg class="ring" viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true">
+      <circle cx="50" cy="50" r="${r}" class="ring-bg"/>
+      <circle cx="50" cy="50" r="${r}" class="ring-fg ${f >= 1 ? "ring-done" : ""}" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 50 50)"/>
+    </svg>`;
+  }
+  function renderHero(d) {
+    const host = document.getElementById("hero");
+    const ev = d.evaluation;
+    if (!host || !ev) return;
+    const by = (label) => ev.credits.find((x) => x.label === label) || null;
+    const total = by("Graduation total") || { have: ev.totals.total, need: 130 };
+    const basic = by("Basic total"), adv = by("Advanced total");
+    const track = ev.credits.find((x) => x.group === "Track");
+    const met = ev.needs.filter((n) => n.met).length;
+    const left = Math.max(0, total.need - total.have);
+    const perTerm = (d.profile && d.profile.maxCredits) || 18;
+    const termsLeft = Math.ceil(left / perTerm);
+    const plan = d.plan;
+    const tile = (x, label, cls) => x ? `<div class="tile ${cls || ""}">
+        <div class="tile-top"><span class="tile-label">${esc(label)}</span><span class="tile-pct">${Math.min(100, Math.round(x.have / x.need * 100))}%</span></div>
+        <div class="tile-num">${x.have}<span>/ ${x.need}</span></div>
+        <div class="bar-track"><div class="bar-fill ${x.have >= x.need ? "done" : ""}" style="width:${Math.min(100, x.have / x.need * 100)}%"></div></div>
+      </div>` : "";
+    host.innerHTML = `
+      <section class="hero-main card">
+        <div class="hero-ring">${ring(total.have, total.need, 168)}
+          <div class="hero-ring-text"><b>${total.have}</b><span>of ${total.need} credits</span></div></div>
+        <div class="hero-copy">
+          <p class="eyebrow">${esc(d.profile ? (d.data.tracks[d.profile.track] || {}).short || d.profile.track : "")} · enrolled ${d.profile ? d.profile.cohort : ""} · ${d.profile ? d.profile.semestersDone : 0} semesters done</p>
+          <h1 class="hero-title">${ev.graduated ? "You're ready to graduate 🎓" : `${left} credits to go`}</h1>
+          <p class="lead">${ev.graduated ? "All credit and course requirements are met." : `About ${termsLeft} more term${termsLeft === 1 ? "" : "s"} at ${perTerm} credits per term. ${met} of ${ev.needs.length} required courses done.`}</p>
+          <div class="hero-actions">
+            ${plan ? `<a href="#plan" class="btn btn-lg" data-goto="plan">See ${esc(d.term.label)} plan · ${plan.picks.length} courses</a>` : ""}
+            <a href="#roadmap" class="btn btn-ghost btn-lg" data-goto="roadmap">Full roadmap</a>
+            <a href="#courses" class="btn btn-ghost btn-lg" data-goto="courses">Edit my courses</a>
+          </div>
+        </div>
+      </section>
+      <div class="tiles">
+        ${tile(basic, "Basic")}
+        ${tile(adv, "Advanced")}
+        ${tile(track, "Track")}
+        <div class="tile"><div class="tile-top"><span class="tile-label">Required courses</span><span class="tile-pct">${Math.round(met / Math.max(1, ev.needs.length) * 100)}%</span></div>
+          <div class="tile-num">${met}<span>/ ${ev.needs.length}</span></div>
+          <div class="bar-track"><div class="bar-fill ${met >= ev.needs.length ? "done" : ""}" style="width:${met / Math.max(1, ev.needs.length) * 100}%"></div></div></div>
+      </div>`;
+  }
 
   /* ---------- helpers shared with roadmap.js / timetable.js ---------- */
   function statusBadge(pred) {
@@ -94,20 +146,27 @@
 
   /* ---------- tabs ---------- */
   const panels = {};
-  let active = "plan";
+  let active = "overview";
+  const ORDER = ["overview", "courses", "plan", "roadmap", "rooms", "data"];
+  const DEFAULT_TAB = "overview";
   function setupTabs() {
     const main = document.querySelector(".main");
     if (!main || document.querySelector(".tabs")) return;
-    const plan = document.createElement("div");
-    plan.className = "tab-panel"; plan.setAttribute("data-panel", "plan");
-    while (main.firstChild) plan.appendChild(main.firstChild);
     const bar = document.createElement("nav");
     bar.className = "tabs"; bar.setAttribute("role", "tablist");
-    const top = document.querySelector(".top"), info = document.getElementById("dataInfo");
-    if (top) top.insertBefore(bar, info || null); else main.appendChild(bar);
-    main.appendChild(plan);
-    panels.plan = { el: plan, title: "Next term", render: null };
-    addTab("plan", "Next term");
+    const host = document.querySelector(".top-inner") || document.querySelector(".top"), info = document.getElementById("dataInfo");
+    if (host) host.insertBefore(bar, info && info.parentNode === host ? info : null); else main.prepend(bar);
+    // panels already in index.html (overview / courses / plan)
+    main.querySelectorAll(":scope > [data-panel]").forEach((el) => {
+      const name = el.getAttribute("data-panel");
+      panels[name] = { el, title: el.getAttribute("data-title") || name, render: null };
+      addTab(name, panels[name].title);
+    });
+    // brand / "go to" links switch tabs
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest && e.target.closest("[data-goto]");
+      if (a) { e.preventDefault(); show(a.getAttribute("data-goto")); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    });
   }
   function addTab(name, title, render) {
     const main = document.querySelector(".main");
@@ -121,14 +180,14 @@
     const b = document.createElement("button");
     b.type = "button"; b.className = "tab"; b.textContent = title; b.setAttribute("data-tab-btn", name); b.setAttribute("role", "tab");
     b.addEventListener("click", () => show(name));
-    const ORDER = ["plan", "roadmap", "rooms", "data"], rank = (n) => { const i = ORDER.indexOf(n); return i < 0 ? 50 : i; };
+    const rank = (n) => { const i = ORDER.indexOf(n); return i < 0 ? 50 : i; };
     const after = [...bar.children].find((x) => rank(x.getAttribute("data-tab-btn")) > rank(name));
     bar.insertBefore(b, after || null);
     return panels[name].el;
   }
   let dirty = {};
   function show(name) {
-    if (!panels[name]) name = "plan";
+    if (!panels[name]) name = DEFAULT_TAB;
     active = name;
     Object.entries(panels).forEach(([n, p]) => { p.el.hidden = n !== name; });
     document.querySelectorAll(".tabs .tab").forEach((b) => b.setAttribute("aria-selected", String(b.getAttribute("data-tab-btn") === name)));
@@ -240,6 +299,6 @@
   }
 
   // #roadmap / #rooms / #data deep-links a tab, otherwise the last one used
-  ready.then(() => show(panels[location.hash.slice(1)] ? location.hash.slice(1) : lsGet(TABKEY, "plan"))).catch(() => { /* app.js shows the load error */ });
+  ready.then(() => show(panels[location.hash.slice(1)] ? location.hash.slice(1) : lsGet(TABKEY, DEFAULT_TAB))).catch(() => { /* app.js shows the load error */ });
 
 })();

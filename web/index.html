@@ -11,92 +11,149 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand"><div class="logo">D</div><div><h1>DGIST Course Planner</h1><div class="sub">Track requirements · next-term plan · roadmap</div></div></div>
-    <span id="dataInfo" class="muted"></span>
+    <div class="top-inner">
+      <a class="brand" href="#overview" data-goto="overview">
+        <span class="logo">D</span>
+        <span class="brand-text"><strong>DGIST Planner</strong><small>Plan your way to graduation</small></span>
+      </a>
+      <!-- tab bar is inserted here by data.js -->
+      <span id="dataInfo" class="data-info"></span>
+    </div>
   </header>
 
-  <div class="layout">
-    <aside class="side">
-      <section class="card">
-        <h2>Profile</h2>
-        <label>Enrollment year
-          <select id="cohort"></select>
-        </label>
-        <label>Semesters completed
-          <input id="semestersDone" type="number" min="0" max="12" step="1">
-        </label>
-        <label>Track
+  <div class="page">
+    <!-- ===== profile strip (always visible) ===== -->
+    <section class="profile card" aria-label="Profile">
+      <div class="profile-head">
+        <div>
+          <h2>Your profile</h2>
+          <p class="lead">Pick your track and where you are now. Everything below updates instantly and is saved in this browser.</p>
+        </div>
+      </div>
+      <div class="profile-grid">
+        <label class="field field-wide">Track
           <select id="track"></select>
         </label>
-        <label>2nd track
+        <label class="field field-wide">2nd track
           <select id="track2"></select>
         </label>
-        <label>2nd track mode
+        <label class="field">As
           <select id="track2Mode">
-            <option value="none">none</option>
+            <option value="none">—</option>
             <option value="major">2nd major</option>
             <option value="minor">minor</option>
           </select>
         </label>
-        <label>Max credits per term
+        <label class="field">Enrolled
+          <select id="cohort"></select>
+        </label>
+        <label class="field">Semesters done
+          <input id="semestersDone" type="number" min="0" max="12" step="1">
+        </label>
+        <label class="field">Max credits / term
           <input id="maxCredits" type="number" min="12" max="21" step="1">
         </label>
-        <label>Plan for term
+        <label class="field">Plan for
           <select id="target"></select>
         </label>
-      </section>
-
-      <section class="card">
-        <h2>Completed courses</h2>
-        <textarea id="doneInput" rows="6" placeholder="BE101a, BS101, BS102a, …"></textarea>
-        <div id="doneInfo" class="small"></div>
-        <div id="doneChips" class="chips"></div>
-        <label class="search-label">Find &amp; tick courses
-          <input id="search" type="search" placeholder="code or title, e.g. CSE2 or linear">
-        </label>
-        <div id="checklist" class="checklist"></div>
-      </section>
-    </aside>
+      </div>
+    </section>
 
     <main class="main">
-      <section class="card">
-        <div class="row-between">
-          <h2>Graduation progress</h2>
-          <span id="gradBadge" class="badge"></span>
-        </div>
-        <div id="credits" class="bars"></div>
-        <details id="needsBox" open>
-          <summary>Required courses <span id="needsCount" class="muted"></span></summary>
-          <div id="needs" class="needs"></div>
-        </details>
-      </section>
+      <!-- ===== 1. overview ===== -->
+      <div class="tab-panel" data-panel="overview" data-title="Overview">
+        <div id="hero" class="hero"></div>
 
-      <section class="card">
-        <div class="row-between">
-          <h2>Next term: <span id="termLabel"></span></h2>
-          <span id="planCredits" class="badge"></span>
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>Credit requirements</h2>
+              <p class="lead">130 credits in total: 58 basic + 72 advanced, with track rules for your enrollment year.</p>
+            </div>
+            <span id="gradBadge" class="badge"></span>
+          </div>
+          <div id="credits" class="bars"></div>
+        </section>
+
+        <section class="card">
+          <details id="needsBox" class="needs-box" open>
+            <summary>
+              <span class="summary-title">Required courses</span>
+              <span id="needsCount" class="pill"></span>
+            </summary>
+            <div id="needs" class="needs"></div>
+          </details>
+        </section>
+      </div>
+
+      <!-- ===== 2. completed courses ===== -->
+      <div class="tab-panel" data-panel="courses" data-title="My courses" hidden>
+        <div class="split">
+          <section class="card">
+            <h2>Paste your transcript</h2>
+            <p class="lead">Copy course codes from the portal and paste them here, in any format. Codes are picked out automatically.</p>
+            <textarea id="doneInput" rows="8" placeholder="BE101a, BS101, BS102a, GC101 …"></textarea>
+            <div id="doneInfo" class="done-info"></div>
+            <div id="doneChips" class="chips"></div>
+          </section>
+
+          <section class="card">
+            <h2>Or tick them one by one</h2>
+            <label class="search-field">
+              <span class="sr-only">Search courses</span>
+              <input id="search" type="search" placeholder="Search by code or title, e.g. CSE2 or linear algebra">
+            </label>
+            <div id="checklist" class="checklist"></div>
+          </section>
         </div>
-        <div id="conflicts" class="conflicts" hidden></div>
-        <div class="table-wrap"><table class="picks">
-          <thead><tr><th>Course</th><th>Cr</th><th>Availability</th><th>Section / time / room</th><th>Why</th><th></th></tr></thead>
-          <tbody id="picks"></tbody>
-        </table></div>
-        <div id="grid" class="grid"></div>
+      </div>
+
+      <!-- ===== 3. next term ===== -->
+      <div class="tab-panel" data-panel="plan" data-title="Next term" hidden>
+        <section class="card">
+          <div class="section-head">
+            <div>
+              <h2>Recommended for <span id="termLabel"></span></h2>
+              <p class="lead">Prerequisites are satisfied, the course is likely to run, and sections don't overlap. Change a section, remove a course or add one below.</p>
+            </div>
+            <span id="planCredits" class="badge badge-lg"></span>
+          </div>
+          <div id="conflicts" class="conflicts" hidden></div>
+          <div class="table-wrap"><table class="picks">
+            <thead><tr><th>Course</th><th>Credits</th><th>Will it run?</th><th>Section · time · room</th><th>Why</th><th></th></tr></thead>
+            <tbody id="picks"></tbody>
+          </table></div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Weekly timetable</h2>
+          </div>
+          <div id="grid" class="grid"></div>
+        </section>
+
         <div class="lists">
-          <details>
-            <summary>Add a course <span id="eligCount" class="muted"></span></summary>
-            <div id="eligible" class="mini-list"></div>
-          </details>
-          <details>
-            <summary>Blocked by prerequisites <span id="blockedCount" class="muted"></span></summary>
-            <div id="blocked" class="mini-list"></div>
-          </details>
-          <details>
-            <summary>Useful but unlikely this term <span id="unlikelyCount" class="muted"></span></summary>
-            <div id="unlikely" class="mini-list"></div>
-          </details>
+          <section class="card list-card">
+            <details open>
+              <summary><span class="summary-title">Add a course</span> <span id="eligCount" class="pill"></span></summary>
+              <div id="eligible" class="mini-list"></div>
+            </details>
+          </section>
+          <section class="card list-card">
+            <details>
+              <summary><span class="summary-title">Unlikely this term</span> <span id="unlikelyCount" class="pill"></span></summary>
+              <div id="unlikely" class="mini-list"></div>
+            </details>
+          </section>
+          <section class="card list-card">
+            <details>
+              <summary><span class="summary-title">Blocked by prerequisites</span> <span id="blockedCount" class="pill"></span></summary>
+              <div id="blocked" class="mini-list"></div>
+            </details>
+          </section>
         </div>
-      </section>
+      </div>
+      <!-- Roadmap / Rooms / Data panels are added by roadmap.js, timetable.js, data.js -->
     </main>
   </div>
 
