@@ -19,10 +19,11 @@ Security model
 - --cors ORIGIN (repeatable) lets a static copy of the page on another origin call /api/portal.
 
 AI assistant: POST /api/assistant {messages:[{role,content}], context:{profile, done, target, plan, tracks}}
--> {reply, actions:[{type:"add"|"remove", code} | {type:"set", field, value}]}. Calls Claude (claude-opus-5-5)
-with the course catalog as a cached system prompt and a JSON-schema output; actions are validated against the
-catalog before they are returned. Needs ANTHROPIC_API_KEY (env, or ~/.anthropic.env); without it -> 503 and the
-UI uses its offline fallback. Limits: 20 requests / 10 min per IP, 20 messages x 2000 chars.
+-> {reply, actions:[{type:"add"|"remove", code} | {type:"set", field, value}]}. Provider: Gemini when GEMINI_API_KEY
+is set (env or ~/.gemini.env; model GEMINI_MODEL, default gemini-2.5-flash), otherwise Claude (claude-opus-5-5,
+ANTHROPIC_API_KEY in env or ~/.anthropic.env). The course catalog is the system prompt, output is constrained to a
+JSON schema, and actions are validated against the catalog before they are returned. No key -> 503 and the UI uses
+its offline fallback. Limits: 20 requests / 10 min per IP, 20 messages x 2000 chars.
 """
 import argparse, base64, json, os, secrets, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -289,16 +290,66 @@ assist_hits = {}
 _assist = {"client": None, "system": None, "codes": None, "tracks": None}
 
 
+def _env_key(name, file):
+    key = os.environ.get(name, "")
+    f = os.path.expanduser(file)
+    if not key and os.path.exists(f):
+        for line in open(f, encoding="utf-8"):
+            k, _, v = line.strip().partition("=")
+            if k == name:
+                key = v.strip()
+    return key
+
+
+GEMINI_SCHEMA = {  # Gemini responseSchema (OpenAPI subset) mirroring ASSIST_SCHEMA
+    "type": "OBJECT",
+    "properties": {
+        "reply": {"type": "STRING"},
+        "actions": {"type": "ARRAY", "items": {
+            "type": "OBJECT",
+            "properties": {
+                "type": {"type": "STRING", "enum": ["add", "remove", "set"]},
+                "code": {"type": "STRING"},
+                "field": {"type": "STRING", "enum": ["", "track2", "track2Mode", "maxCredits", "seasonal"]},
+                "value": {"type": "STRING"},
+            },
+            "required": ["type", "code", "field", "value"],
+        }},
+    },
+    "required": ["reply", "actions"],
+}
+
+
+def _ask_gemini(key, system, msgs):
+    import httpx
+    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    body = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs],
+        "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA, "maxOutputTokens": 4000},
+    }
+    try:
+        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                       headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=60)
+    except httpx.HTTPError:
+        raise ApiError(502, "could not reach the AI service")
+    if r.status_code == 429:
+        raise ApiError(429, "the AI service is busy, try again in a minute")
+    if r.status_code in (401, 403):
+        raise ApiError(503, "assistant is not configured (bad API key)")
+    if r.status_code >= 400:
+        raise ApiError(502, f"AI service error {r.status_code}")
+    d = r.json()
+    cand = (d.get("candidates") or [{}])[0]
+    if cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST") or not cand.get("content"):
+        return None
+    return "".join(p.get("text", "") for p in cand["content"].get("parts", []))
+
+
 def _anthropic_client():
     if _assist["client"] is None:
         import anthropic  # lazy: the portal import works without the SDK
-        key = os.environ.get("ANTHROPIC_API_KEY", "")
-        f = os.path.expanduser("~/.anthropic.env")
-        if not key and os.path.exists(f):
-            for line in open(f, encoding="utf-8"):
-                k, _, v = line.strip().partition("=")
-                if k == "ANTHROPIC_API_KEY":
-                    key = v.strip()
+        key = _env_key("ANTHROPIC_API_KEY", "~/.anthropic.env")
         if not key:
             raise ApiError(503, "assistant is not configured")
         _assist["client"] = anthropic.Anthropic(api_key=key)
@@ -418,6 +469,16 @@ def api_assistant(body, ip):
     }, ensure_ascii=False, sort_keys=True)
     # volatile student context goes into the last user turn, after the cached catalog prefix
     msgs[-1] = {"role": "user", "content": f"<student_context>{context_text}</student_context>\n\n{msgs[-1]['content']}"}
+    gkey = _env_key("GEMINI_API_KEY", "~/.gemini.env")
+    if gkey:
+        text = _ask_gemini(gkey, _assist_catalog(), msgs)
+        if text is None:
+            return {"reply": "Sorry, I can't help with that. Ask me about courses, requirements or your plan.", "actions": []}
+        try:
+            out = json.loads(text)
+        except ValueError:
+            return {"reply": text[:2000] or "Sorry, something went wrong.", "actions": []}
+        return {"reply": str(out.get("reply", ""))[:4000], "actions": _clean_actions(out.get("actions"))}
     import anthropic
     client = _anthropic_client()
     try:
