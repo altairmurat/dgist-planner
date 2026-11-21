@@ -1,0 +1,231 @@
+/* DGIST Course Planner — campus map (campus-map.js). Uses the theme tokens from style.css, light + dark. */
+
+.cmp-card { padding: var(--pad); }
+.cmp { --cmp-acad: var(--s0); --cmp-admin: #5b6ee1; --cmp-lib: var(--s3); --cmp-res: var(--s2); --cmp-dorm: var(--s1); --cmp-sport: var(--s4); --cmp-fac: var(--s5);
+  --cmp-land: var(--card-2); --cmp-road: color-mix(in srgb, var(--muted) 26%, var(--card)); --cmp-water: color-mix(in srgb, var(--s5) 38%, var(--card));
+  --cmp-green: color-mix(in srgb, var(--s1) 16%, var(--card-2)); --cmp-busy: #ff5a36; }
+.cmp-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; flex-wrap: wrap; margin-bottom: 18px; }
+.cmp-head h2 { margin: 0 0 4px; }
+.cmp-head .lead { margin: 0; }
+
+/* busy-at control */
+.cmp-when { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card-2); }
+.cmp-when-lbl { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.cmp-days { display: inline-flex; gap: 2px; padding: 3px; background: var(--track); border-radius: 10px; }
+.cmp-days button { border: none; background: none; color: var(--muted); font-size: 13px; font-weight: 650; padding: 5px 9px; border-radius: 8px; }
+.cmp-days button[aria-pressed="true"] { background: var(--card); color: var(--fg); box-shadow: var(--shadow-sm); }
+.cmp-days button small { margin-left: 4px; font-size: 11px; color: var(--faint); }
+.cmp .cmp-when input[type="range"] { display: inline-block; width: 150px; margin: 0; padding: 0; border: none; box-shadow: none; background: none; accent-color: var(--accent); }
+.cmp-when b { font-size: var(--fs-sm); min-width: 44px; }
+.cmp-when .small-btn { margin: 0; padding: 4px 10px; }
+
+/* layout */
+.cmp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: stretch; }
+@media (max-width: 1100px) { .cmp-grid { grid-template-columns: 1fr; } }
+
+/* map */
+.cmp-mapwrap { position: relative; height: 560px; border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+@media (max-width: 700px) { .cmp-mapwrap { height: 430px; } }
+.cmp-svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; font-family: inherit; }
+.cmp-svg.cmp-dragging { cursor: grabbing; }
+.cmp-svg .cmp-k { transform: scale(var(--k, 1)); }
+.cmp-sea { fill: var(--bg); }
+.cmp-land { fill: var(--cmp-land); stroke: var(--line); stroke-width: 1.5; }
+.cmp-park { fill: var(--cmp-green); stroke: color-mix(in srgb, var(--s1) 30%, transparent); stroke-width: 1; }
+.cmp-green { fill: var(--cmp-green); }
+.cmp-trail { fill: none; stroke: color-mix(in srgb, var(--s1) 35%, var(--card)); stroke-width: 2; stroke-dasharray: 4 5; }
+.cmp-park-lbl { font-size: 13px; font-weight: 600; fill: color-mix(in srgb, var(--s1) 70%, var(--fg)); text-anchor: middle; opacity: .75; pointer-events: none; }
+.cmp-creek { fill: none; stroke: var(--cmp-water); stroke-width: 26; stroke-linecap: round; }
+.cmp-water-lbl { font-size: 12px; font-style: italic; fill: color-mix(in srgb, var(--s5) 70%, var(--fg)); opacity: .8; pointer-events: none; }
+.cmp-stream { fill: none; stroke: var(--cmp-water); stroke-width: 3.5; stroke-linecap: round; }
+.cmp-pond { fill: var(--cmp-water); }
+.cmp-pitch { fill: color-mix(in srgb, var(--s1) 45%, var(--card)); }
+.cmp-pitch-line { fill: none; stroke: rgba(255, 255, 255, .7); stroke-width: 1; }
+.cmp-court { fill: color-mix(in srgb, var(--s0) 35%, var(--card)); }
+.cmp-track { fill: color-mix(in srgb, #e0603a 60%, var(--card)); }
+.cmp-lot { fill: color-mix(in srgb, var(--muted) 16%, var(--card)); stroke: var(--line); }
+.cmp-p { font-size: 15px; font-weight: 800; fill: var(--faint); text-anchor: middle; pointer-events: none; }
+.cmp-road-edge { fill: none; stroke: var(--line); stroke-width: 15; stroke-linejoin: round; stroke-linecap: round; }
+.cmp-road { fill: none; stroke: var(--cmp-road); stroke-width: 12; stroke-linejoin: round; stroke-linecap: round; }
+.cmp-road-mid { fill: none; stroke: color-mix(in srgb, var(--card) 70%, transparent); stroke-width: 1; stroke-dasharray: 6 8; }
+.cmp-rb { fill: var(--cmp-road); stroke: var(--line); }
+.cmp-rb-in { fill: var(--cmp-green); }
+.cmp-foot { fill: none; stroke: color-mix(in srgb, var(--muted) 40%, transparent); stroke-width: 1.6; stroke-dasharray: 2 3; }
+.cmp-hatch { stroke: var(--line); }
+
+/* buildings (2.5D: wall = ground footprint, roof = footprint lifted by height) */
+.cmp-b { cursor: pointer; --c: var(--cmp-acad); }
+.cmp-b.cmp-admin { --c: var(--cmp-admin); } .cmp-b.cmp-lib { --c: var(--cmp-lib); } .cmp-b.cmp-res { --c: var(--cmp-res); }
+.cmp-b.cmp-dorm { --c: var(--cmp-dorm); } .cmp-b.cmp-sport { --c: var(--cmp-sport); } .cmp-b.cmp-fac { --c: var(--cmp-fac); }
+.cmp-b-shadow { fill: rgba(15, 23, 42, .10); }
+.cmp-b-wall { fill: color-mix(in srgb, var(--c) 72%, #0b1020); }
+.cmp-b-top { fill: color-mix(in srgb, var(--c) 52%, var(--card)); stroke: color-mix(in srgb, var(--c) 70%, var(--card)); stroke-width: .8; transition: fill .15s; }
+.cmp-stage { fill: color-mix(in srgb, var(--c) 80%, #0b1020); }
+.cmp-b:hover .cmp-b-top { fill: color-mix(in srgb, var(--c) 70%, var(--card)); }
+.cmp-b.cmp-sel .cmp-b-top { fill: color-mix(in srgb, var(--c) 82%, var(--card)); stroke: var(--fg); stroke-width: 1.4; }
+
+/* labels */
+.cmp-lbl { cursor: pointer; }
+.cmp-lbl rect { fill: var(--card); stroke: var(--line); stroke-width: 1; filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, .18)); }
+.cmp-lbl text { font-size: 11.5px; font-weight: 800; fill: var(--fg); text-anchor: middle; letter-spacing: .02em; pointer-events: none; }
+.cmp-lbl .cmp-lbl-name { font-size: 10px; font-weight: 600; fill: var(--fg-2); paint-order: stroke; stroke: var(--cmp-land); stroke-width: 3px; stroke-linejoin: round; }
+.cmp-lbl.cmp-sel rect { fill: var(--accent); stroke: var(--accent); }
+.cmp-lbl.cmp-sel > g > text:not(.cmp-lbl-name) { fill: #fff; }
+.cmp-busy circle { fill: var(--cmp-busy); stroke: var(--card); stroke-width: 1.5; }
+.cmp-busy text { font-size: 9.5px !important; fill: #fff !important; font-weight: 800; }
+.cmp-gate rect { fill: var(--fg); }
+.cmp-gate text { font-size: 11px; font-weight: 700; fill: var(--card); text-anchor: middle; }
+.cmp-gate circle { fill: var(--fg); stroke: var(--card); stroke-width: 2; }
+
+/* level of detail */
+.cmp-svg[data-lod="0"] .cmp-lod1, .cmp-svg[data-lod="0"] .cmp-lod2, .cmp-svg[data-lod="1"] .cmp-lod2 { display: none; }
+
+/* room dots on the map */
+.cmp-dot { cursor: pointer; }
+.cmp-dot circle { fill: var(--faint); stroke: var(--card); stroke-width: 1; }
+.cmp-dot.has circle { fill: var(--accent); }
+.cmp-dot.hot circle:not(.cmp-dot-glow) { fill: var(--cmp-busy); }
+.cmp-dot .cmp-dot-glow { fill: var(--cmp-busy); stroke: none; opacity: .25; animation: cmp-pulse 1.6s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.cmp-dot.sel circle:not(.cmp-dot-glow) { stroke: var(--fg); stroke-width: 1.6; }
+.cmp-dot text { font-size: 8.5px; font-weight: 700; fill: var(--fg); paint-order: stroke; stroke: var(--card); stroke-width: 2.5px; stroke-linejoin: round; pointer-events: none; }
+@keyframes cmp-pulse { from { transform: scale(.5); opacity: .5; } to { transform: scale(1.6); opacity: 0; } }
+
+/* route */
+.cmp-rt-case { fill: none; stroke: var(--card); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cmp-rt { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cmp-rt.cmp-rt-in { stroke-dasharray: 1 9; stroke-width: 6; }
+.cmp-pin path { fill: var(--accent); stroke: var(--card); stroke-width: 2; filter: drop-shadow(0 2px 3px rgba(15, 23, 42, .3)); }
+.cmp-pin.a path { fill: var(--ok); }
+.cmp-pin text { font-size: 11px; font-weight: 800; fill: #fff; text-anchor: middle; }
+.cmp-fbadge rect { fill: var(--fg); }
+.cmp-fbadge text { font-size: 10.5px; font-weight: 800; fill: var(--card); text-anchor: middle; }
+
+/* map overlays */
+.cmp-ctl { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.cmp-ctl button { width: 38px; height: 38px; border: none; background: var(--card); color: var(--fg); font-size: 19px; font-weight: 600; line-height: 1; }
+.cmp-ctl button + button { border-top: 1px solid var(--line); }
+.cmp-ctl button:hover { background: var(--accent-soft); color: var(--accent-fg); }
+.cmp-floors { position: absolute; right: 12px; top: 148px; display: flex; flex-direction: column; gap: 2px; padding: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); max-height: calc(100% - 200px); overflow-y: auto; }
+.cmp-floors > b { font-size: 11px; text-align: center; color: var(--muted); padding: 2px 0 4px; }
+.cmp-floors button { border: none; background: none; min-width: 34px; padding: 5px 6px; border-radius: 8px; font-size: 13px; font-weight: 700; color: var(--fg-2); position: relative; }
+.cmp-floors button.has::after { content: ""; position: absolute; right: 3px; top: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.cmp-floors button:hover { background: var(--track); }
+.cmp-floors button[aria-selected="true"] { background: var(--accent); color: #fff; }
+.cmp-floors button[aria-selected="true"]::after { background: #fff; }
+.cmp-compass { position: absolute; left: 12px; top: 12px; width: 34px; height: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 11px; color: var(--accent-fg); box-shadow: var(--shadow-sm); pointer-events: none; }
+.cmp-compass span { font-weight: 800; color: var(--fg); margin-bottom: 2px; }
+.cmp-legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; max-width: calc(100% - 24px); padding: 7px 11px; font-size: 12px; color: var(--fg-2);
+  background: color-mix(in srgb, var(--card) 88%, transparent); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(6px); pointer-events: none; }
+.cmp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.cmp-legend i.cmp-acad { background: var(--cmp-acad); } .cmp-legend i.cmp-res { background: var(--cmp-res); } .cmp-legend i.cmp-lib { background: var(--cmp-lib); }
+.cmp-legend i.cmp-dorm { background: var(--cmp-dorm); } .cmp-legend i.cmp-sport { background: var(--cmp-sport); } .cmp-legend i.cmp-busy-i { background: var(--cmp-busy); border-radius: 50%; }
+@media (max-width: 700px) { .cmp-legend { display: none; } }
+
+/* side panel */
+.cmp-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.cmp-side h3 { margin: 0 0 10px; }
+.cmp-route, .cmp-myday { border: 1px solid var(--line); border-radius: var(--r); padding: 16px; background: var(--card-2); }
+.cmp-ft { display: grid; grid-template-columns: 1fr; gap: 6px; position: relative; }
+.cmp-ft input { margin-top: 4px; padding: 9px 12px; font-size: 15px; }
+.cmp-swap { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 1; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--accent-fg); font-size: 15px; box-shadow: var(--shadow-sm); }
+.cmp-swap:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+.cmp-route-opts { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.cmp-check { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13.5px; }
+.cmp .cmp-check input { display: inline-block; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--accent); box-shadow: none; }
+.cmp-route-opts .btn { padding: 8px 16px; }
+.cmp-steps { margin-top: 14px; }
+.cmp-steps p { margin: 0; }
+.cmp-sum { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.cmp-sum b { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+.cmp-sum > span { color: var(--muted); font-size: var(--fs-sm); }
+.cmp-tag { font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 999px; background: var(--track); color: var(--fg-2); }
+.cmp-tag.ok { background: var(--ok-soft); color: var(--ok); }
+.cmp-steplist { list-style: none; margin: 0; padding: 0 4px 0 0; max-height: 340px; overflow: auto; }
+.cmp-steplist li { display: flex; gap: 9px; align-items: flex-start; padding: 7px 0; font-size: 14px; line-height: 1.4; border-bottom: 1px dashed var(--line-2); }
+.cmp-steplist li:last-child { border-bottom: none; }
+.cmp-steplist li > span:nth-child(2) { flex: 1; }
+.cmp-si { width: 22px; text-align: center; flex: none; }
+.cmp-chip { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--accent-fg); font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.cmp-chip:hover { border-color: var(--accent); }
+
+/* my day */
+.cmp-days-sm { margin-bottom: 10px; }
+.cmp-myday h3 span { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--faint); margin-left: 4px; }
+.cmp-legs { list-style: none; margin: 0; padding: 0; }
+.cmp-class { display: flex; gap: 10px; align-items: center; font-size: 14px; padding: 6px 0; }
+.cmp-class .num { color: var(--muted); font-size: 13px; width: 42px; }
+.cmp-class .room-tag { margin-left: auto; cursor: default; }
+.cmp-leg { margin-left: 18px; padding-left: 14px; border-left: 2px dotted var(--line); font-size: 13px; color: var(--muted); }
+.cmp-leg button { border: none; background: none; padding: 5px 0; color: var(--fg-2); font-size: 13px; font-weight: 600; text-align: left; }
+.cmp-leg button span { color: var(--accent-fg); }
+.cmp-leg button:hover span { text-decoration: underline; }
+.cmp-leg.tight { border-left-color: var(--bad); }
+.cmp-leg.tight button { color: var(--bad); }
+.cmp-leg.same { padding: 5px 0 5px 14px; }
+
+/* floor pane */
+.cmp-floorpane { margin-top: 18px; border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; background: var(--card-2); }
+.cmp-fp-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.cmp-fp-title { display: flex; flex-direction: column; }
+.cmp-fp-title b { font-size: var(--fs-md); letter-spacing: -.01em; }
+.cmp-fp-tabs { display: flex; gap: 3px; padding: 3px; background: var(--track); border-radius: 11px; flex-wrap: wrap; }
+.cmp-fp-tabs button { border: none; background: none; padding: 5px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 700; color: var(--muted); position: relative; }
+.cmp-fp-tabs button.has { color: var(--fg-2); }
+.cmp-fp-tabs button.has::after { content: ""; position: absolute; right: 4px; top: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.cmp-fp-tabs button[aria-selected="true"] { background: var(--card); color: var(--fg); box-shadow: var(--shadow-sm); }
+.cmp-route-floors { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.cmp-route-floors .cmp-arrow { color: var(--faint); }
+.cmp-fp-scroll { overflow-x: auto; border-radius: 12px; }
+.cmp-fp { display: block; width: 100%; height: auto; font-family: inherit; }
+.fp-shell { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.fp-hall { fill: var(--track); }
+.fp-room rect { fill: color-mix(in srgb, var(--accent) calc(var(--heat, 0) * 100%), var(--card-2)); stroke: var(--line); stroke-width: 1.2; transition: fill .15s; }
+.fp-room { cursor: pointer; }
+.fp-room.filler { cursor: default; }
+.fp-room.filler rect { fill: var(--card-2); stroke-dasharray: 3 3; }
+.fp-room.block rect { fill: var(--track); }
+.fp-room:not(.filler):hover rect { stroke: var(--accent); stroke-width: 2; }
+.fp-room.sel rect { stroke: var(--fg); stroke-width: 2.4; }
+.fp-room.hot rect { stroke: var(--cmp-busy); stroke-width: 2.4; }
+.fp-room.end rect { stroke: var(--accent); stroke-width: 3; }
+.fp-code { font-size: 13px; font-weight: 800; fill: var(--fg); text-anchor: middle; pointer-events: none; }
+.fp-sub { font-size: 10.5px; font-weight: 600; fill: var(--fg-2); text-anchor: middle; pointer-events: none; }
+.fp-room.hot .fp-sub { fill: var(--cmp-busy); font-weight: 800; }
+.fp-core rect { fill: var(--card); stroke: var(--muted); stroke-width: 1; }
+.fp-core path { fill: none; stroke: var(--fg-2); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.fp-core.lift rect { stroke: var(--accent); }
+.fp-link { cursor: pointer; }
+.fp-link rect { fill: var(--fg); }
+.fp-link text { font-size: 10.5px; font-weight: 800; fill: var(--card); text-anchor: middle; }
+.fp-link:hover rect { fill: var(--accent); }
+.fp-door rect { fill: var(--ok); }
+.fp-door text { font-size: 10px; font-weight: 800; fill: #fff; text-anchor: middle; letter-spacing: .06em; }
+.fp-end { font-size: 11px; font-weight: 700; fill: var(--muted); }
+.fp-rt-case { fill: none; stroke: var(--card); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+.fp-rt { fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 10 7; animation: cmp-march 1s linear infinite; }
+.fp-rt-dot { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
+.fp-rt-dot.a { fill: var(--ok); }
+@keyframes cmp-march { to { stroke-dashoffset: -17; } }
+@media (prefers-reduced-motion: reduce) { .fp-rt, .cmp-dot .cmp-dot-glow { animation: none; } }
+
+/* room info */
+.cmp-roominfo { margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+.cmp-ri-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cmp-ri-head b { font-size: var(--fs-md); }
+.cmp-ri-head .badge { margin-left: 8px; padding: 3px 10px; font-size: 12.5px; }
+.cmp-ri-btns { display: flex; gap: 8px; }
+.cmp-ri-btns .small-btn { margin: 0; }
+.cmp-ri-week { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 12px; }
+.cmp-ri-week > div { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line-2); }
+.cmp-ri-week > div.today { border-color: var(--accent); }
+.cmp-ri-week b { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.cmp-ri-week span { font-size: 12.5px; padding: 3px 7px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-fg); }
+.cmp-ri-week span.dim { background: var(--track); color: var(--fg-2); }
+.cmp-ri-week span.now { background: var(--cmp-busy); color: #fff; }
+.cmp-note { margin: 12px 0 0; }
+
+/* link from the forecast cards */
+.cmp-pin-btn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; font-size: 13px; padding: 1px 7px; margin-left: 8px; cursor: pointer; vertical-align: 1px; }
+.cmp-pin-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.room-tag { cursor: pointer; }
