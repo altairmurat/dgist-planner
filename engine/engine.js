@@ -372,7 +372,8 @@
   /* Plan one term. done: Set of completed codes. Returns {picks, eligible, blocked}. */
   function planTerm(data, cat, profile, done, extra, target, opts) {
     opts = opts || {};
-    const cap = opts.maxCredits || profile.maxCredits || 18;
+    const seasonalTerm = target.season === "summer" || target.season === "winter";
+    const cap = seasonalTerm ? (opts.maxCredits || profile.seasonalMaxCredits || 6) : (opts.maxCredits || profile.maxCredits || 18);
     const grade = opts.grade || Math.floor((profile.semestersDone || 0) / 2) + 1;
     const has = makeHas(cat, done);
     const ev = evaluate(data, cat, profile, done, extra);
@@ -412,6 +413,7 @@
       if (["urp", "thesis"].includes(b)) continue; // planned manually
       if (b === "ugrp" && cred.ugrp <= 0) continue;
       if (b === "intern" && (cred.intern <= 0 || grade < 2 || c.credits > cred.intern)) continue;
+      if (b === "intern" && profile.seasonal && !seasonalTerm) continue; // seasonal mode: internships go to summer/winter
       const pred = predictOffering(cat, code, target);
       if (pred.prob <= 0.05) continue;
       const reasons = [];
@@ -442,7 +444,7 @@
       }
       if (b === "bsci" && cred.bsci > 0 && !needsHit.length) { score += 12; reasons.push("Basic Science credits"); }
       if (b === "ugrp" && cred.ugrp > 0) { score += 70; reasons.push("UGRP research (6 cr required)"); }
-      if (b === "intern") { score += 40 + (grade >= 3 ? 20 : 0); reasons.push("Internship (1 cr required)"); }
+      if (b === "intern") { score += 40 + (grade >= 3 ? 20 : 0) + (seasonalTerm ? 60 : 0); reasons.push(seasonalTerm ? "Internship (1 cr required) — fits a summer/winter session" : "Internship (1 cr required)"); }
       if (b === "eng" && !needsHit.length) score -= 30;
       if ((b === "beng" || b === "beng_el") && !needsHit.length) score -= 20;
       const { n: u, core: uCore } = unlockCount(code);
@@ -515,7 +517,16 @@
 
   function roadmap(data, cat, profile, done, extra, start, maxTerms) {
     start = start.label ? start : normalizeSemester({ ...start, rows: [] });
-    const terms = [start, ...nextTerms(start.year, start.season, (maxTerms || 10) - 1, true)];
+    // maxTerms counts regular semesters; with profile.seasonal the summer/winter sessions in between are added too
+    const n = maxTerms || 10;
+    const isReg = (t) => t.season === "spring" || t.season === "fall";
+    const terms = [start];
+    let regs = isReg(start) ? 1 : 0;
+    for (const t of nextTerms(start.year, start.season, 4 * n, !profile.seasonal)) {
+      if (regs >= n) break;
+      terms.push(t);
+      if (isReg(t)) regs++;
+    }
     const cur = new Set(done); const ex = { ...extra };
     const out = [];
     let sem = profile.semestersDone || 0;
@@ -523,10 +534,12 @@
       const ev = evaluate(data, cat, profile, cur, ex);
       if (ev.graduated) break;
       const grade = Math.floor(sem / 2) + 1;
-      const r = planTerm(data, cat, profile, cur, ex, t, { grade, maxCredits: profile.maxCredits });
-      out.push({ term: t, grade, picks: r.picks, credits: r.credits });
+      const seasonal = !isReg(t);
+      const r = planTerm(data, cat, profile, cur, ex, t, { grade, maxCredits: seasonal ? (profile.seasonalMaxCredits || 6) : profile.maxCredits });
+      if (seasonal && !r.picks.length) continue; // empty summer/winter session: skip it, keep going
+      out.push({ term: t, grade, picks: r.picks, credits: r.credits, seasonal });
       r.picks.forEach((p) => cur.add(p.code));
-      sem++;
+      if (!seasonal) sem++;
       if (!r.picks.length) break;
     }
     const final = evaluate(data, cat, profile, cur, ex);

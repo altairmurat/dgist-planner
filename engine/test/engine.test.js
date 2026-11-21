@@ -187,3 +187,23 @@ test("intake: fall-intake roadmap from scratch still graduates", () => {
   assert.equal(r.terms[0].term.id, "2025-fall");
   assert.ok(r.final.graduated, r.final.credits.filter((c) => !c.met).map((c) => `${c.id} ${c.have}/${c.need}`).join("; "));
 });
+
+test("seasonal: summer/winter sessions are opt-in, capped, and take the internship", () => {
+  const off = P.roadmap(data, cat, profile({ semestersDone: 0 }), new Set(), noExtra, term(2026, "spring"), 8);
+  assert.ok(off.terms.every((t) => ["spring", "fall"].includes(t.term.season)), "default: regular terms only");
+  const p = profile({ semestersDone: 0, seasonal: true, seasonalMaxCredits: 6 });
+  const on = P.roadmap(data, cat, p, new Set(), noExtra, term(2026, "spring"), 8);
+  const seas = on.terms.filter((t) => t.seasonal);
+  assert.ok(seas.length >= 1, "at least one summer/winter session used");
+  assert.ok(seas.every((t) => t.credits <= 6), "seasonal cap");
+  const intern = on.terms.find((t) => t.picks.some((x) => x.bucket === "intern"));
+  assert.ok(intern && intern.seasonal, `internship should land in summer/winter, got ${intern && intern.term.label}`);
+  assert.ok(on.terms.filter((t) => !t.seasonal).length <= 8);
+  assert.ok(on.final.graduated, on.final.credits.filter((c) => !c.met).map((c) => `${c.id} ${c.have}/${c.need}`).join("; "));
+});
+
+test("seasonal: planTerm for a summer session respects the 6-credit cap", () => {
+  const r = P.planTerm(data, cat, profile({ semestersDone: 2, seasonal: true }), new Set(FIRST_YEAR), noExtra, term(2027, "summer"), {});
+  assert.ok(r.credits <= 6, String(r.credits));
+  assert.ok(r.picks.every((x) => ["confirmed", "likely", "possible"].includes(x.pred.status)));
+});
