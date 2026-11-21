@@ -876,3 +876,5 @@ body.drawer-open { overflow: hidden; }
 .wl-left { color: #ea580c; }
 .wl-todo { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .wl-todo em { font-style: normal; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: hsl(var(--h) 80% 60% / .12); color: var(--fg-2); }
+
+.import-ext::after { content: " ↗"; font-weight: 800; opacity: .8; }
