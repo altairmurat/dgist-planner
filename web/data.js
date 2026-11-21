@@ -50,8 +50,15 @@
     .then((d) => { baseData = d; rebuild(); return { data, cat }; });
 
   /* same parsing rules as app.js so both screens agree */
+  let live = null; // latest {profile, done, termId} from app.js "planner:render"
   function ctx() {
     const st = lsGet(STORE, {}) || {};
+    if (live) {
+      const last = cat.semesters[cat.semesters.length - 1];
+      const terms = [...cat.semesters, ...P.nextTerms(last.year, last.season, 6, true)];
+      const term = terms.find((t) => t.id === live.termId) || terms[cat.semesters.length];
+      return { data, cat, profile: live.profile, done: live.done, extra: live.extra || {}, term, terms };
+    }
     const profile = { cohort: 2025, semestersDone: 2, track: "Computer Science and Engineering", track2: "", track2Mode: "none", maxCredits: 18, ...(st.profile || {}) };
     const done = new Set();
     for (const m of String(st.doneText || "").matchAll(/[A-Za-z]{2,5}\s?\d{3}[A-Za-z]?/g)) {
@@ -65,10 +72,14 @@
   }
   const notify = () => { if (!cat) return; const c = ctx(); listeners.forEach((fn) => { try { fn(c); } catch (e) { console.error(e); } }); };
 
-  // app.js saves to localStorage on every render (doneInput is debounced 250 ms) — re-read a bit later
+  // app.js fires this at the end of every render (profile, completed courses, target term)
   let tmr;
+  document.addEventListener("planner:render", (e) => {
+    const d = e.detail || {};
+    live = { profile: d.profile, done: new Set(d.done || []), extra: d.extra, termId: d.term && d.term.id };
+    clearTimeout(tmr); tmr = setTimeout(notify, 30); // coalesce bursts; app.js render stays snappy
+  });
   const soon = () => { clearTimeout(tmr); tmr = setTimeout(notify, 400); };
-  ["change", "input"].forEach((ev) => document.addEventListener(ev, (e) => { if (e.target.closest && e.target.closest(".side")) soon(); }));
   window.addEventListener("storage", (e) => { if (e.key === STORE || e.key === UPLOADS) { if (e.key === UPLOADS && baseData) rebuild(); soon(); } });
 
   /* ---------- helpers shared with roadmap.js / timetable.js ---------- */
@@ -92,13 +103,15 @@
     while (main.firstChild) plan.appendChild(main.firstChild);
     const bar = document.createElement("nav");
     bar.className = "tabs"; bar.setAttribute("role", "tablist");
-    main.appendChild(bar); main.appendChild(plan);
+    const top = document.querySelector(".top"), info = document.getElementById("dataInfo");
+    if (top) top.insertBefore(bar, info || null); else main.appendChild(bar);
+    main.appendChild(plan);
     panels.plan = { el: plan, title: "Next term", render: null };
     addTab("plan", "Next term");
   }
   function addTab(name, title, render) {
     const main = document.querySelector(".main");
-    const bar = main.querySelector(".tabs");
+    const bar = document.querySelector(".tabs");
     if (!panels[name]) {
       const el = document.createElement("div");
       el.className = "tab-panel"; el.setAttribute("data-panel", name); el.hidden = true;
@@ -137,7 +150,6 @@
   };
 
   setupTabs();
-  injectCss();
 
   /* ---------- Data tab ---------- */
   const el = addTab("data", "Data", renderData);
@@ -155,7 +167,12 @@
       <h2>Loaded Offered Courses tables</h2>
       <p class="small muted">The latest table is the source of truth for codes, titles, credits and prerequisites. Older tables are only used to predict whether, when and where a course runs.</p>
       <div class="table-wrap"><table class="picks"><thead><tr><th>Term</th><th>Rows</th><th>Open to undergrads</th><th>Courses</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="small muted">${Object.keys(c.cat.courses).length} courses in the catalog · ${c.data.curriculumOnly.length} curriculum-only · ${Object.keys(c.data.tracks).length} tracks</p>
+      <div class="stats">
+        <div class="stat"><b>${c.cat.semesters.length}</b><span>tables loaded</span></div>
+        <div class="stat"><b>${Object.keys(c.cat.courses).length}</b><span>courses in catalog</span></div>
+        <div class="stat"><b>${c.data.curriculumOnly.length}</b><span>curriculum-only</span></div>
+        <div class="stat"><b>${Object.keys(c.data.tracks).length}</b><span>tracks</span></div>
+      </div>
     </section>
     <section class="card">
       <h2>Add a table (.xls / .xlsx)</h2>
@@ -225,45 +242,4 @@
   // #roadmap / #rooms / #data deep-links a tab, otherwise the last one used
   ready.then(() => show(panels[location.hash.slice(1)] ? location.hash.slice(1) : lsGet(TABKEY, "plan"))).catch(() => { /* app.js shows the load error */ });
 
-  function injectCss() {
-    const css = `
-.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-.tabs .tab { border: 1px solid transparent; border-bottom: none; background: none; color: var(--muted); padding: 7px 14px; border-radius: 8px 8px 0 0; margin-bottom: -1px; font-weight: 600; }
-.tabs .tab:hover { color: var(--fg); }
-.tabs .tab[aria-selected="true"] { background: var(--card); color: var(--fg); border-color: var(--line); }
-.tab-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.tab-panel[hidden] { display: none; }
-.btn { padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; }
-.btn:hover { filter: brightness(1.08); }
-.upload { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(90px, 1fr) minmax(110px, 1fr) auto; gap: 10px; align-items: end; }
-.upload label { margin: 0; }
-@media (max-width: 640px) { .upload { grid-template-columns: 1fr 1fr; } .upload label:first-child { grid-column: 1 / -1; } }
-.controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-bottom: 12px; }
-.controls label { margin: 0; min-width: 140px; }
-/* roadmap */
-.rm-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(210px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
-.rm-col { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); min-width: 0; }
-.rm-col h3 { margin: 0 0 2px; color: var(--fg); font-size: 13px; text-transform: none; letter-spacing: 0; }
-.rm-col .rm-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-.rm-col.over .rm-cr { color: var(--warn); font-weight: 600; }
-.rm-item { padding: 4px 0; border-top: 1px solid var(--line); font-size: 12px; }
-.rm-item .rm-top { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
-.rm-item .bk { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
-.rm-cum { margin-top: 6px; font-size: 11px; color: var(--muted); }
-.rm-cum .bar-track { height: 4px; }
-/* rooms */
-.rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
-.room { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); min-width: 0; }
-.room h3 { margin: 0 0 6px; color: var(--fg); font-size: 13px; text-transform: none; letter-spacing: 0; display: flex; justify-content: space-between; }
-.room-week { display: grid; grid-template-columns: repeat(var(--days, 5), 1fr); gap: 4px; }
-.room-week > div > b { display: block; font-size: 11px; color: var(--muted); text-align: center; margin-bottom: 2px; }
-.room-slot { font-size: 11px; border-radius: 4px; padding: 2px 4px; margin-bottom: 3px; line-height: 1.25; border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent); overflow-wrap: anywhere; }
-.room-slot.clash { border: 2px solid var(--bad); }
-.room-slot.dim { opacity: .65; border-style: dashed; }
-.meter { display: inline-block; width: 46px; height: 6px; background: var(--track); border-radius: 3px; vertical-align: middle; overflow: hidden; margin-right: 4px; }
-.meter i { display: block; height: 100%; background: var(--ok); }
-.meter.mid i { background: var(--warn); } .meter.low i { background: var(--bad); }
-`;
-    const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
-  }
 })();

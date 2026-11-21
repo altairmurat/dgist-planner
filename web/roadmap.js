@@ -23,14 +23,14 @@
     else if (!rm.terms.length) body = ev0.graduated ? `<p>All requirements are already met. 🎓</p>` : `<p class="muted">Nothing can be planned from this term.</p>`;
     else {
       let cum = ev0.totals.total;
-      body = `<div class="rm-cols">` + rm.terms.map((t) => {
+      body = `<div class="rm-legend"><span><i style="background:var(--s0)"></i>Track</span><span><i style="background:var(--s1)"></i>Basic science</span><span><i style="background:var(--s5)"></i>Basic engineering</span><span><i style="background:var(--s2)"></i>HSS / English</span><span><i style="background:var(--s3)"></i>Convergence</span><span><i style="background:var(--s4)"></i>Research / internship</span></div><div class="rm-cols">` + rm.terms.map((t) => {
         cum += t.credits;
         const over = t.credits > c.profile.maxCredits;
         const items = t.picks.map((p) => {
           const pred = p.pred || { status: "unknown" };
           const where = p.section && p.section.slots && p.section.slots.length
             ? p.section.slots.map((s) => `${s.day} ${s.start} ${s.room}`).join(", ") : "";
-          return `<div class="rm-item" title="${esc((p.reasons || []).join(" · "))}">
+          return `<div class="rm-item bk-${esc(p.bucket || "")}" title="${esc((p.reasons || []).join(" · "))}">
             <div class="rm-top"><span><strong>${esc(p.code)}</strong> <span class="muted">${p.c.credits} cr</span></span>${S.statusBadge(pred)}</div>
             <div>${esc(p.c.title)}</div>
             <div class="bk">${esc(BUCKET[p.bucket] || p.bucket || "")}${where ? ` · <span style="text-transform:none">${esc(where)}</span>` : ""}</div></div>`;
