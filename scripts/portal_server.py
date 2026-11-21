@@ -108,7 +108,7 @@ def start_current(user, pwd):
 
     def run(u, p):
         try:
-            box["current"] = ft.current_registered(u, p)
+            box["current"] = ft.current_registered(u, p, keep=box)
         except Exception as e:  # never fail the import because of sugang; never echo request data
             box["warning"] = f"this semester's registered courses could not be read ({type(e).__name__})"
         finally:
@@ -125,9 +125,11 @@ def add_current(res, box, wait=25):
     res.setdefault("warnings", [])
     if not box:
         return res
-    box["thread"].join(timeout=wait)
+    t = box.get("thread")
+    if t:
+        t.join(timeout=wait)
     cur = box.get("current")
-    if box["thread"].is_alive():
+    if t and t.is_alive():
         res["warnings"].append("this semester's registered courses took too long, skipped")
     elif box.get("warning"):
         res["warnings"].append(box["warning"])
@@ -141,6 +143,102 @@ def add_current(res, box, wait=25):
         res["current"] = {"year": cur["year"], "season": cur["season"],
                           "courses": [{"code": c["code"], "title": c.get("title", ""), "credits": c.get("credits", 0)} for c in cur["courses"]]}
     return res
+
+
+# ---- re-import without logging in again ------------------------------------------
+# After a successful import the DGIST session cookies (never the password) are encrypted with a fresh
+# AES-256-GCM key. Only the ciphertext stays here, in memory, under a random sid for RESUME_TTL; the key
+# goes to the browser (sessionStorage) and is never kept server-side. Each resume consumes the entry and
+# issues a new key (rotation), at most RESUME_MAX_USES times. No disk writes, no logging.
+RESUME_TTL, RESUME_MAX_USES = 25 * 60, 3
+resumes = {}    # sid -> {"iv", "ct", "exp", "uses", "ip"}
+
+
+def _b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _unb64u(s):
+    s = str(s or "")
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def resume_gc():
+    now = time.time()
+    with lock:
+        for sid, r in list(resumes.items()):
+            if r["exp"] < now:
+                del resumes[sid]
+
+
+def resume_put(state, ip, uses=0, exp=None):
+    """Encrypt the session state with a new key; store ciphertext only. -> {sid, key, expiresIn} for the browser."""
+    key, iv, sid = AESGCM.generate_key(bit_length=256), secrets.token_bytes(12), secrets.token_urlsafe(24)
+    raw = json.dumps(state).encode()
+    ct = AESGCM(key).encrypt(iv, raw, sid.encode())
+    del raw
+    exp = exp or time.time() + RESUME_TTL
+    with lock:
+        resumes[sid] = {"iv": iv, "ct": ct, "exp": exp, "uses": uses, "ip": ip}
+    return {"sid": sid, "key": _b64u(key), "expiresIn": int(exp - time.time()), "left": RESUME_MAX_USES - uses}
+
+
+def resume_state(portal, box):
+    st = {"portal": {"cookies": ft.dump_cookies(portal.s), "user": portal.user, "student_no": portal.student_no}}
+    if box and box.get("sugang"):
+        st["sugang"] = box["sugang"]
+    return st
+
+
+def with_resume(res, portal, box, ip):
+    try:
+        res["resume"] = resume_put(resume_state(portal, box), ip)
+    except Exception:  # resume is a convenience; never fail the import because of it
+        res["resume"] = None
+    return res
+
+
+def api_resume(body, ip):
+    """POST /api/portal/resume {enc: seal({sid, key})} -> same result as a login, plus a rotated resume token."""
+    resume_gc()
+    d = decrypt(body.get("enc") or {})
+    sid, key = str(d.get("sid", "")), d.get("key", "")
+    d.clear()
+    with lock:
+        r = resumes.pop(sid, None)  # one-time: a resume always consumes the entry
+    if not r or r["ip"] != ip or r["exp"] < time.time() or r["uses"] >= RESUME_MAX_USES:
+        raise ApiError(410, "the saved portal session expired, log in again")
+    try:
+        state = json.loads(AESGCM(_unb64u(key)).decrypt(r["iv"], r["ct"], sid.encode()))
+    except Exception:
+        raise ApiError(410, "the saved portal session expired, log in again")
+    portal = ft.Portal()
+    ps_ = state.get("portal") or {}
+    ft.load_cookies(portal.s, ps_.get("cookies"))
+    portal.user, portal.student_no = ps_.get("user", ""), ps_.get("student_no", "")
+    sug = state.get("sugang")
+    state.clear()
+    try:
+        portal.stud_session()
+        res = ft.taken_courses(portal.course_records())
+    except ft.AuthError:
+        raise ApiError(410, "the DGIST session ended, log in again")
+    except Exception as e:
+        raise ApiError(503, f"{type(e).__name__}: could not reach the portal")
+    no = portal.student_no or ""
+    res["cohort"] = int(no[:4]) if no[:4].isdigit() else None
+    first = next((t for t in res["terms"] if t["season"] in ("spring", "fall")), None)
+    res["intake"] = first["season"] if first else "spring"
+    box = {"current": None, "warning": None, "sugang": sug}
+    if sug:
+        try:
+            box["current"] = ft.current_registered_resume(sug)
+        except Exception as e:
+            box["warning"] = f"this semester's registered courses could not be read ({type(e).__name__})"
+    res = add_current(res, box)
+    uses = r["uses"] + 1
+    res["resume"] = resume_put(resume_state(portal, box), ip, uses=uses, exp=r["exp"]) if uses < RESUME_MAX_USES else None
+    return {"done": True, "result": res}
 
 
 def finish(portal, box=None):
@@ -176,7 +274,7 @@ def api_start(body, ip):
         if d.get("gmailUser") and d.get("gmailPass"):  # automatic: read the code from Gmail
             code = ft.code_from_gmail(str(d["gmailUser"]), str(d["gmailPass"]), since, wait=120)
             portal.submit_code(code)
-            return {"done": True, "result": finish(portal, box)}
+            return {"done": True, "result": with_resume(finish(portal, box), portal, box, ip)}
     except ft.AuthError as e:
         raise ApiError(401, str(e))
     except Exception as e:  # network / IMAP; never echo request data
@@ -216,7 +314,7 @@ def api_code(body, ip):
             sessions.pop(sid, None)
         raise ApiError(503, f"{type(e).__name__}: {str(e)[:160]}")
     try:
-        return {"done": True, "result": finish(s["portal"], s.get("current"))}
+        return {"done": True, "result": with_resume(finish(s["portal"], s.get("current")), s["portal"], s.get("current"), ip)}
     except Exception as e:
         raise ApiError(503, f"logged in, but could not read the course list: {str(e)[:160]}")
     finally:
@@ -314,7 +412,7 @@ class Handler(SimpleHTTPRequestHandler):
         return None
 
     def do_POST(self):
-        routes = {"/api/portal/start": api_start, "/api/portal/code": api_code, "/api/assistant": api_assistant}
+        routes = {"/api/portal/start": api_start, "/api/portal/code": api_code, "/api/portal/resume": api_resume, "/api/assistant": api_assistant}
         fn = routes.get(self.path)
         if not fn:
             return self._json(404, {"error": "not found"})
