@@ -15,8 +15,10 @@
     if (c.term.id !== lastTarget || !c.terms.some((t) => t.id === startId)) { startId = c.term.id; lastTarget = c.term.id; }
     const start = c.terms.find((t) => t.id === startId) || c.term;
     let rm, err = null;
-    try { rm = P.roadmap(c.data, c.cat, c.profile, c.done, c.extra, start, terms); } catch (e) { err = e; }
-    const ev0 = P.evaluate(c.data, c.cat, c.profile, c.done, c.extra);
+    // in-progress semester counts as taken for planning (planDone / planProfile from app.js)
+    const pDone = c.planDone || c.done, pProf = c.planProfile || c.profile;
+    try { rm = P.roadmap(c.data, c.cat, pProf, pDone, c.extra, start, terms); } catch (e) { err = e; }
+    const ev0 = P.evaluate(c.data, c.cat, pProf, pDone, c.extra);
 
     let body;
     if (err) body = `<p class="bad">roadmap() failed: ${esc(err.message)}</p>`;

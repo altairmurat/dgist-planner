@@ -227,6 +227,11 @@
     if (r.cohort) st.profile.cohort = r.cohort;
     if (r.intake) st.profile.intake = r.intake;
     st.added = []; st.removed = []; st.sections = {};
+    // running semester not counted as passed: keep it as in progress so planning starts after it
+    const running = !cur && r.current && r.current.courses && r.current.courses.length ? r.current : null;
+    st.inProgress = running ? running.courses.map((x) => x.code) : [];
+    st.currentTerm = running ? `${running.year}-${running.season}` : null;
+    st.autoAdvanced = null;
     try { localStorage.setItem(STORE, JSON.stringify(st)); } catch (e) { /* ignore */ }
     try { document.dispatchEvent(new CustomEvent("planner:portal-import", { detail: { result: r } })); } catch (e) { /* ignore */ }
     close();

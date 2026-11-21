@@ -188,8 +188,10 @@
   /* ===================== trajectory ===================== */
   function drawTrajectory(d) {
     const host = $("trajectory"); if (!host || !d.evaluation) return;
-    const rm = roadmapFor(d);
-    const start = d.evaluation.totals.total;
+    // plan after the running semester; its in-progress credits are part of the starting point
+    const pv = d.planDone && d.planDone !== d.done ? { ...d, profile: d.planProfile || d.profile, done: d.planDone } : d;
+    const rm = roadmapFor(pv);
+    const start = pv !== d ? P.evaluate(d.data, d.cat, pv.profile, pv.done, d.extra || {}).totals.total : d.evaluation.totals.total;
     if (!rm || !rm.terms.length) {
       host.innerHTML = `<div class="empty-chart">${d.evaluation.graduated ? "Nothing left. You can graduate." : "No plan could be built from this semester."}</div>`;
       return;
@@ -224,7 +226,8 @@
   let mapState = { ctx: null };
   function drawMap(c) {
     const d = last && last.profile ? { ...last } : { data: c.data, cat: c.cat, profile: c.profile, done: c.done, extra: c.extra, term: c.term };
-    const rm = roadmapFor({ ...d, cat: c.cat, data: c.data, profile: c.profile, done: c.done, term: c.term });
+    // plan from the semester after the running one: in-progress courses count as taken
+    const rm = roadmapFor({ ...d, cat: c.cat, data: c.data, profile: c.planProfile || c.profile, done: c.planDone || c.done, term: c.term });
     mapState.ctx = c;
     if (!rm || !rm.terms.length) { mapEl.innerHTML = `<section class="card"><div class="empty-chart">${rm && rm.final && rm.final.graduated ? "🎓 Nothing left to plan." : "Nothing to map yet. Add your courses first."}</div></section>`; return; }
 
@@ -236,7 +239,7 @@
       const eq = c.cat.equivOf(code) || [code];
       return eq.find((x) => planned.has(x)) || null;
     };
-    const has = P.makeHas(c.cat, c.done);
+    const has = P.makeHas(c.cat, c.planDone || c.done); // passed or in progress = already taken
     const passedNodes = new Map();
     const edges = [];
     planned.forEach((v, code) => {
