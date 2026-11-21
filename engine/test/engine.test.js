@@ -95,8 +95,11 @@ test("planTerm: UGRP not suggested once 6 cr are entered manually", () => {
   assert.ok(!r.eligible.some((p) => p.bucket === "ugrp"));
 });
 
-test("predictOffering: curriculum-only EE302 uses the Semiconductor-dept season hint", () => {
-  assert.equal(P.predictOffering(cat, "EE302", S2027).status, "possible");
+test("predictOffering: curriculum-only EE302 follows the curriculum guide, never SM sections", () => {
+  const p = P.predictOffering(cat, "EE302", S2027);
+  assert.equal(p.status, "possible");
+  assert.deepEqual(p.sections, []);
+  assert.ok(!cat.courses.SM303 && !cat.courses.SM203a, "Semiconductor-dept codes are not in the catalog");
   assert.equal(P.predictOffering(cat, "EE302", term(2027, "fall")).status, "unlikely");
 });
 

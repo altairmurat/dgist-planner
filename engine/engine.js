@@ -82,7 +82,6 @@
     const equivOf = (c) => classOf[find(c)] || [c];
 
     const courses = {};
-    const restrictedTerms = {}; // code -> Set(semester id) of Semiconductor-dept-only sections
     for (const s of semesters) {
       for (const r of s.rows) {
         const restricted = r.dept === RESTRICTED_DEPT;
@@ -95,15 +94,11 @@
             tracks: r.tracks, type: r.type, prereq: r.prereq, prereqRaw: r.prereqRaw, lastSeen: s.id, classification: r.classification });
         }
         if (!restricted) (c.offerings[s.id] = c.offerings[s.id] || []).push(r);
-        else (restrictedTerms[r.code] = restrictedTerms[r.code] || new Set()).add(s.id);
       }
     }
     for (const cc of data.curriculumOnly) {
       if (equivOf(cc.code).some((e) => courses[e] && !courses[e].restrictedOnly)) continue;
-      // season hint: an equivalent code taught only by the (restricted) Semiconductor dept.
-      const hint = [];
-      equivOf(cc.code).forEach((e) => (restrictedTerms[e] || []).forEach((t) => hint.push({ code: e, term: t })));
-      courses[cc.code] = { ...cc, offerings: {}, restrictedOnly: false, curriculumOnly: true, restrictedHint: hint };
+      courses[cc.code] = { ...cc, offerings: {}, restrictedOnly: false, curriculumOnly: true };
     }
     for (const code of Object.keys(courses)) {
       const c = courses[code];
@@ -265,15 +260,6 @@
       return secs ? { prob: 1, status: "confirmed", sections: secs, basis: target.id } : { prob: 0, status: "not offered", sections: [] };
     }
     const same = cat.semesters.filter((s) => s.season === target.season && s.key < target.key);
-    if (c.curriculumOnly && c.restrictedHint && c.restrictedHint.length) {
-      const sem = (id) => cat.semesters.find((s) => s.id === id);
-      const inSeason = c.restrictedHint.filter((h) => sem(h.term) && sem(h.term).season === target.season);
-      if (inSeason.length) {
-        const h = inSeason[inSeason.length - 1];
-        return { prob: 0.5, status: "possible", sections: [], basis: h.term, history: `taught as ${h.code} (Semiconductor Eng., not open to undergrads) in ${sem(h.term).label}` };
-      }
-      return { prob: 0.1, status: "unlikely", sections: [], history: `${c.restrictedHint[0].code} (Semiconductor Eng.) only seen in other seasons` };
-    }
     const hits = same.filter((s) => c.offerings[s.id]);
     if (same.length) {
       if (hits.length) {
@@ -359,13 +345,13 @@
     const myTracks = [profile.track, profile.track2Mode !== "none" ? profile.track2 : null].filter(Boolean);
 
     // which codes are required (for unlock scoring)
-    const requiredCodes = new Set();
-    unmet.forEach((n) => (n.any || n.of || (n.sets || []).flat()).forEach((c) => requiredCodes.add(c)));
+    const requiredCodes = new Set(); const coreCodes = new Set();
+    unmet.forEach((n) => (n.any || n.of || (n.sets || []).flat()).forEach((c) => { requiredCodes.add(c); if (n.core) coreCodes.add(c); }));
     const unlockCount = (code) => {
       const eq = new Set(cat.equivOf(code));
-      let n = 0;
-      requiredCodes.forEach((rc) => { const r = cat.courses[rc]; if (r && (r.prereq || []).some((g) => g.some((x) => eq.has(x) || cat.equivOf(x).some((e) => eq.has(e))))) n++; });
-      return n;
+      let n = 0, core = 0;
+      requiredCodes.forEach((rc) => { const r = cat.courses[rc]; if (r && (r.prereq || []).some((g) => g.some((x) => eq.has(x) || cat.equivOf(x).some((e) => eq.has(e))))) { n++; if (coreCodes.has(rc)) core++; } });
+      return { n, core };
     };
 
     // alternatives of an already-met exclusive need (e.g. Intro Bio after Gen Bio I) are never suggested
@@ -422,8 +408,9 @@
       if (b === "intern") { score += 40 + (grade >= 3 ? 20 : 0); reasons.push("Internship (1 cr required)"); }
       if (b === "eng" && !needsHit.length) score -= 30;
       if ((b === "beng" || b === "beng_el") && !needsHit.length) score -= 20;
-      const u = unlockCount(code);
-      if (u) { score += 18 * u; reasons.push(`Unlocks ${u} required course${u > 1 ? "s" : ""}`); }
+      const { n: u, core: uCore } = unlockCount(code);
+      // prerequisites of required track courses matter more (long chains, e.g. EE304 -> EE302)
+      if (u) { score += 18 * (u - uCore) + 45 * uCore; reasons.push(`Unlocks ${u} required course${u > 1 ? "s" : ""}`); }
       if (c.guide) {
         const gy = parseInt(c.guide, 10);
         if (gy <= grade) score += 8; else if (gy === grade + 1) score -= 8; else score -= 30;
