@@ -11,7 +11,7 @@ Minimal extract of dgist-sdk (client.py login + 2FA, services/student.py SSO):
                        or type it in (default: gmail if GMAIL_APP_PASS is set, else prompt)
 
 Usage:
-  uv run --with requests python3 scripts/fetch_taken.py [--send sms] [--code prompt] [--json out.json]
+  uv run --with 'httpx[http2]' --with brotli python3 scripts/fetch_taken.py [--send sms] [--code prompt] [--json out.json]
 
 Env (optional, otherwise asked): DGIST_USER, DGIST_PASS, GMAIL_USER, GMAIL_APP_PASS.
 Secrets are only sent to *.dgist.ac.kr / imap.gmail.com and never written anywhere.
@@ -20,7 +20,7 @@ import argparse, email, email.utils, getpass, imaplib, json, os, re, sys, time
 import urllib.parse
 import http.cookiejar
 
-import requests
+import httpx
 
 AUTH = "https://auth.dgist.ac.kr"
 ISIGN = "https://isign.dgist.ac.kr"
@@ -28,7 +28,18 @@ PORTAL = "https://stuecm.dgist.ac.kr"
 STUD = "https://stud.dgist.ac.kr"
 PORTAL_AGENT, AUTH_AGENT, STUD_AGENT = "31", "86", "19"
 DEFAULT_KEY = "snmL8gsOgZ6ikkk9hVkjAziH+Aynfdx/tgvjnijbtmo="
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+BROWSER_HEADERS = {  # same browser fingerprint as dgist-sdk; the SSO rejects bare clients ("유효하지 않은 접근")
+    "User-Agent": UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+    "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Accept-Encoding": "gzip, deflate, br",
+    "Connection": "keep-alive",
+    "DNT": "1", "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none", "Sec-Fetch-User": "?1",
+    "Sec-CH-UA": '"Not/A)Brand";v="8", "Chromium";v="126", "Google Chrome";v="126"',
+    "Sec-CH-UA-Mobile": "?0", "Sec-CH-UA-Platform": '"Linux"',
+}
 SEASON = {"CMN17.10": "spring", "CMN17.11": "summer", "CMN17.20": "fall", "CMN17.21": "winter"}
 GRADE = {"UGD01.01": "A+", "UGD01.02": "A0", "UGD01.03": "A-", "UGD01.04": "B+", "UGD01.05": "B0", "UGD01.06": "B-",
          "UGD01.07": "C+", "UGD01.08": "C0", "UGD01.09": "C-", "UGD01.10": "D+", "UGD01.11": "D0", "UGD01.12": "D-",
@@ -53,15 +64,17 @@ def hidden_inputs(html):
 
 
 class Portal:
-    def __init__(self):
-        self.s = requests.Session()
-        self.s.headers["User-Agent"] = UA
+    def __init__(self, debug=False):
+        # same client as dgist-sdk: httpx, HTTP/2, follow redirects, Chrome headers
+        hooks = {"response": [lambda r: print(f"  [{r.request.method} {r.status_code}] {str(r.url).split('?')[0]}", file=sys.stderr)]} if debug else {}
+        self.s = httpx.Client(http2=True, follow_redirects=True, headers=BROWSER_HEADERS, timeout=30,
+                              transport=httpx.HTTPTransport(http2=True, retries=1), event_hooks=hooks)
         self.user = ""
         self.student_no = ""
 
     def _sync_cookies(self):
         """Promote host-only *.dgist.ac.kr cookies to .dgist.ac.kr (SSO hops between subdomains need them)."""
-        jar = self.s.cookies
+        jar = self.s.cookies.jar
         for c in list(jar):
             if "dgist.ac.kr" in (c.domain or "") and not c.domain.startswith(".") and c.name not in ("JSESSIONID", "WTSESSION", "WMONID"):
                 jar.clear(c.domain, c.path, c.name)
@@ -76,12 +89,12 @@ class Portal:
         self.user = user
         try:
             self.s.get(f"{PORTAL}/sso/business.jsp", headers={"Referer": PORTAL}, timeout=20)
-        except requests.RequestException:
+        except httpx.HTTPError:
             pass
         r = self.s.post(f"{ISIGN}/login.html", data={"agentId": PORTAL_AGENT}, timeout=20,
-                        headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": PORTAL, "Referer": f"{PORTAL}/"})
-        if "auth.dgist.ac.kr" not in r.url:
-            r = self.s.get(f"{AUTH}/login/?agentId={PORTAL_AGENT}", headers={"Referer": PORTAL}, timeout=20)
+                        headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": PORTAL, "Referer": f"{PORTAL}/", "Sec-Fetch-Site": "cross-site"})
+        if r.status_code >= 400 or "auth.dgist.ac.kr" not in str(r.url):  # dgist-sdk: raise_for_status() -> fallback
+            r = self.s.get(f"{AUTH}/login/?agentId={PORTAL_AGENT}", headers={"Referer": PORTAL, "Sec-Fetch-Site": "cross-site"}, timeout=20)
         hi = hidden_inputs(r.text)
         key = hi.get("apiKey") or hi.get("key") or DEFAULT_KEY
         ref = f"{AUTH}/login/?agentId={PORTAL_AGENT}"
@@ -92,6 +105,8 @@ class Portal:
         except ValueError:
             d = {}
         msg = str(d.get("resultMessage", d.get("message", "")))
+        if "유효하지 않은 접근" in msg:
+            raise AuthError(f"SSO rejected the request (not a password problem): {msg}")
         if d.get("success") is False or str(d.get("responseStatus", "")).upper() == "FAIL" or str(d.get("code", "")).startswith("error") \
                 or (d.get("resultCode") and str(d.get("resultCode")) != "000000") or any(w in msg for w in ("실패", "불일치", "잠금")):
             msg = re.sub(r"<[^>]+>", " ", msg).strip()
@@ -163,7 +178,8 @@ class Portal:
                         data={"j_username": f3.get("j_username", self.user), "j_division": f3.get("j_division", "DGISTSSO"),
                               "j_password": urllib.parse.unquote(f3.get("j_password", "")), "j_selection": f3.get("j_selection", "CMN06.06CMN59.01"),
                               "j_language": f3.get("j_language", "ko")})
-        if "error" in r.url.lower() or ("login" in r.url.lower() and "loginproc" not in r.url.lower()):
+        u = str(r.url).lower()
+        if "error" in u or ("login" in u and "loginproc" not in u):
             raise AuthError(f"portal rejected the session (ended at {r.url})")
 
     # ---- step 3: stud.dgist.ac.kr ----------------------------------------------
@@ -307,6 +323,7 @@ def main():
     ap.add_argument("--send", choices=["email", "sms"], default="email", help="where DGIST sends the 2FA code")
     ap.add_argument("--code", choices=["gmail", "prompt"], help="read the code from Gmail (IMAP app password) or type it")
     ap.add_argument("--json", help="also write the result to this file")
+    ap.add_argument("--debug", action="store_true", help="print status/URL of every request (no secrets)")
     ap.add_argument("--web", default="http://localhost:8000/web/", help="planner URL for the ?done= link")
     a = ap.parse_args()
     how = a.code or ("gmail" if os.getenv("GMAIL_APP_PASS") else "prompt")
@@ -318,7 +335,7 @@ def main():
         gmail_user = os.getenv("GMAIL_USER") or input("Gmail address: ").strip()
         gmail_pass = os.getenv("GMAIL_APP_PASS") or getpass.getpass("Gmail app password: ")
 
-    p = Portal()
+    p = Portal(debug=a.debug)
     try:
         p.login(user, pwd)
         del pwd
@@ -332,7 +349,7 @@ def main():
         p.submit_code(code)
         p.stud_session()
         res = taken_courses(p.course_records())
-    except (AuthError, requests.RequestException, imaplib.IMAP4.error, ValueError) as e:
+    except (AuthError, httpx.HTTPError, imaplib.IMAP4.error, ValueError) as e:
         sys.exit(f"error: {e}")
 
     cohort = int(p.student_no[:4]) if p.student_no[:4].isdigit() else None
