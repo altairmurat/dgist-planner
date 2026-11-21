@@ -48,6 +48,32 @@
   }
   const course = (code) => cat.courses[code] || cat.courses[cat.equivOf(code).find((e) => cat.courses[e])] || null;
 
+  /* ---------- in-progress semester (portal import) ----------
+     Courses registered in the running semester are not "passed" yet, but future planning must treat them as
+     taken and start from the semester after it. Source: state.inProgress/currentTerm (set by the import) or the
+     imported history (dgistPlanner.history.v1, the term marked current). */
+  function inProgressInfo(done) {
+    let codes = Array.isArray(state.inProgress) ? state.inProgress : [], termId = state.currentTerm || null;
+    if (!codes.length || !termId) {
+      try {
+        const h = JSON.parse(localStorage.getItem("dgistPlanner.history.v1") || "null");
+        const cur = h && (h.terms || []).find((t) => t.current);
+        if (cur) { termId = termId || `${cur.year}-${cur.season}`; if (!codes.length) codes = (cur.courses || []).map((c) => c.code); }
+        if (h && !codes.length) codes = h.inProgress || [];
+      } catch (e) { /* storage blocked */ }
+    }
+    codes = codes.filter((c) => c && !done.has(c));
+    // the running semester is the student's next semester of study -> planning starts one later
+    let bump = false;
+    try { bump = !!(codes.length && termId && P.nextTermFor && P.nextTermFor(state.profile).id === termId && /-(spring|fall)$/.test(termId)); } catch (e) { /* older engine */ }
+    return { codes, termId, bump };
+  }
+  function planningView(done) {
+    const ip = inProgressInfo(done);
+    const planProfile = ip.bump ? { ...state.profile, semestersDone: (+state.profile.semestersDone || 0) + 1 } : state.profile;
+    return { ip, planProfile, planDone: new Set([...done, ...ip.codes]) };
+  }
+
   /* ---------- profile form ---------- */
   /* default target term = the student's next semester of study (fall intake aware), if we can plan it */
   function defaultTarget() {
@@ -55,7 +81,7 @@
     const loaded = new Set(cat.semesters.map((s) => s.id));
     const upcoming = (terms.find((x) => !loaded.has(x.id)) || terms[terms.length - 1]).id;
     try {
-      const t = P.nextTermFor ? P.nextTermFor(state.profile) : null;
+      const t = P.nextTermFor ? P.nextTermFor(planningView(new Set(parseDone(state.doneText).known)).planProfile) : null;
       if (t && terms.some((x) => x.id === t.id)) return t.id;
       if (t && t.key > terms[terms.length - 1].key) return terms[terms.length - 1].id;
       // the student's next semester of study is already in the past (e.g. cohort 2023, few semesters entered)
@@ -138,12 +164,21 @@
     renderChecklist(done);
     renderProgress(ev);
 
+    const pv = planningView(done);
+    // the running semester was the old default target: move on to the next one once
+    if (pv.ip.bump && state.target === pv.ip.termId && state.autoAdvanced !== pv.ip.termId) {
+      state.autoAdvanced = pv.ip.termId; state.target = defaultTarget(); $("target").value = state.target; save();
+    }
     const term = terms.find((t) => t.id === state.target) || terms[0];
-    const plan = P.planTerm(data, cat, profile, done, extra, term, { maxCredits: profile.maxCredits, force: state.added });
+    // planning the running semester itself: plan from what is passed; any later term: in-progress courses count as taken
+    const onCurrent = term.id === pv.ip.termId;
+    const planDone = onCurrent ? done : pv.planDone, planProfile = onCurrent ? profile : pv.planProfile;
+    const plan = P.planTerm(data, cat, planProfile, planDone, extra, term, { maxCredits: profile.maxCredits, force: state.added });
     renderPlan(term, plan, profile);
-    // hook for the other tabs (roadmap.js, timetable.js, data.js)
+    // hook for the other tabs (roadmap.js, timetable.js, data.js). done = passed only; planDone/planProfile = for planning
     try {
-      document.dispatchEvent(new CustomEvent("planner:render", { detail: { data, cat, profile, done, extra, term, terms, plan, evaluation: ev } }));
+      document.dispatchEvent(new CustomEvent("planner:render", { detail: { data, cat, profile, done, extra, term, terms, plan, evaluation: ev,
+        planDone: pv.planDone, planProfile: pv.planProfile, inProgress: pv.ip.codes, currentTerm: pv.ip.termId } }));
     } catch (e) { console.error(e); }
   }
 
