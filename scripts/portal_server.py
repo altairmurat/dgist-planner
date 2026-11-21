@@ -582,6 +582,9 @@ def _alog(event, **fields):
 def _ask_gemini(key, system, msgs):
     import httpx
     models = [os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else GEMINI_MODELS
+    good = _assist.get("last_good_model")
+    if good in models:  # try the model that answered last time first (skips overloaded / quota-exhausted ones)
+        models = [good] + [m for m in models if m != good]
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs],
@@ -616,6 +619,7 @@ def _ask_gemini(key, system, msgs):
     if r.status_code >= 400:
         _alog("error", model=model, status=r.status_code)
         raise ApiError(503, f"AI service error {r.status_code}")
+    _assist["last_good_model"] = model
     try:
         d = r.json()
         cand = ((d.get("candidates") if isinstance(d, dict) else None) or [{}])[0]
@@ -652,6 +656,11 @@ def _assist_catalog():
                 seasons.setdefault(r["code"], set()).add(sem["season"])
         for c in data["curriculumOnly"]:
             latest.setdefault(c["code"], c)
+        eqv = {}
+        for g in data["equiv"]:
+            for c in g:
+                eqv.setdefault(c, set()).update(x for x in g if x != c)
+        _assist["equiv"] = eqv
         lines = []
         for code in sorted(latest):
             r = latest[code]
@@ -659,7 +668,8 @@ def _assist_catalog():
             pre = " AND ".join("(" + " or ".join(g) + ")" for g in (r.get("prereq") or data["pdfPrereq"].get(code) or []))
             lines.append(f"{code} | {r.get('title','')} | {r.get('credits',0):g} cr | {r.get('category','')}/{r.get('area','')}"
                          f" | tracks: {tr or '-'} | prereq: {pre or '-'} | seasons: {','.join(sorted(seasons.get(code, []))) or 'curriculum only'}"
-                         f" | guide: {data['guideSem'].get(code, '-')}")
+                         f" | guide: {data['guideSem'].get(code, '-')}"
+                         + (f" | same course as: {', '.join(sorted(eqv[code]))}" if eqv.get(code) else ""))
         tracks = {name: t["short"] for name, t in data["tracks"].items()}
         track_rules = "\n".join(f"- {name} ({t['short']}): required {', '.join(t['major'].get('all', []))}"
                                  + (f"; one of {', '.join(t['major']['oneOf'])}" if t['major'].get('oneOf') else "")
@@ -674,6 +684,7 @@ def _assist_catalog():
             "For 2025+ entrants AI Basics (BE201 = CSE204) counts as CSE track credit. Korean students start in spring, "
             "international students in fall; guide 'Y-S' = S-th semester of year Y of study.\n"
             "Answer briefly and concretely, in the language the student writes in. Use only course codes from the catalog. "
+            "Courses in completed or completed_equivalents are done: never recommend them or a course marked 'same course as' one of them. "
             "Never suggest a course whose prerequisites the student has not completed or planned earlier. "
             "When the student asks you to change their plan or profile, return actions: add/remove a course code for the "
             "next-term plan, or set a profile field (track2 = full track name or empty, track2Mode = none|major|minor, "
@@ -775,18 +786,22 @@ def _assistant(body, ip):
         msgs.pop(0)
     if not msgs or msgs[-1]["role"] != "user":
         raise ApiError(400, "the last message must be from the user")
+    _assist_catalog()
     ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
     prof = ctx.get("profile") if isinstance(ctx.get("profile"), dict) else {}
     context_text = json.dumps({
         "profile": {k: prof.get(k) if isinstance(prof.get(k), (str, int, float, bool, type(None))) else None
                     for k in ("cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "intake", "seasonal")},
         "completed": _strs(ctx.get("done"), 200),
+        # equivalent / renamed codes of completed courses (e.g. BE201 = CSE204): never recommend these again
+        "completed_equivalents": sorted({e for c in _strs(ctx.get("done"), 200) for e in (_assist.get("equiv") or {}).get(c, ())}
+                                        - set(_strs(ctx.get("done"), 200)))[:100],
         "target_term": str(ctx.get("target", ""))[:40],
         "current_plan": _strs(ctx.get("plan"), 30),
     }, ensure_ascii=False, sort_keys=True)
     # volatile student context goes into the last user turn, after the cached catalog prefix
     msgs[-1] = {"role": "user", "content": f"<student_context>{context_text}</student_context>\n\n{msgs[-1]['content']}"}
-    system = _assist_catalog()
+    system = _assist_catalog()  # also fills _assist["equiv"] used below on the next request
     ckey = hashlib.sha256(json.dumps([system, msgs], ensure_ascii=False).encode()).hexdigest()
     with lock:
         for k in [k for k, (t, _) in _assist_cache.items() if now - t > ASSIST_CACHE_TTL]:
