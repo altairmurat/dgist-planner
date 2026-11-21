@@ -6,7 +6,8 @@
 (function () {
   "use strict";
   const STORE = "dgistPlanner.v1";
-  const API = "/api/portal";
+  // window.PLANNER_API_BASE = "https://host" lets a static copy of the page use a hosted backend
+  const API = String(window.PLANNER_API_BASE || "").replace(/\/$/, "") + "/api/portal";
   const $ = (sel, root) => (root || document).querySelector(sel);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -35,7 +36,7 @@
     return { kid: k.kid, enc: { k: b64(wrapped), iv: b64(iv), ct: b64(ct) } };
   }
   async function post(path, body) {
-    const r = await fetch(`${API}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", credentials: "omit" });
+    const r = await fetch(`${API}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", credentials: "omit", mode: "cors" });
     let j = {};
     try { j = await r.json(); } catch (e) { /* non-JSON */ }
     if (r.status === 409) keyInfo = null;
@@ -81,19 +82,19 @@
     const f = back.querySelector("input:not([type=hidden])"); if (f) f.focus();
     return back.firstElementChild;
   }
-  const LOCK = `<div class="pi-lock"><span>🔒</span><span>Encrypted in your browser and sent only to this computer's planner server, which logs in to DGIST for you. Nothing is saved; the password is dropped right after login.</span></div>`;
+  const LOCK = `<div class="pi-lock"><span>🔒</span><span>Encrypted in your browser and sent only to the planner's server, which logs in to DGIST for you. Nothing is saved; the password is dropped right after login.</span></div>`;
 
   function viewMissing() {
     const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
-      <p>The import needs the local planner server. Start it from the repo folder, then open the page it prints:</p>
-      <div class="pi-pre">uv run --with 'httpx[http2]' --with brotli --with cryptography python3 scripts/portal_server.py</div>
-      <p>Then open <b>http://localhost:8001/web/</b>. You can always tick courses by hand in "My courses".</p>
+      <p>Import is temporarily unavailable. You can tick the courses you've taken by hand in <b>My courses</b>.</p>
+      <details style="margin-top:10px"><summary style="font-size:12.5px;color:var(--muted,#6b7385);cursor:pointer">Developer note</summary>
+      <div class="pi-pre">uv run --with 'httpx[http2]' --with brotli --with cryptography python3 scripts/portal_server.py</div></details>
       <div class="pi-row"><button data-x>Close</button></div>`);
     c.querySelector("[data-x]").onclick = close;
   }
   function viewInsecure() {
     const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
-      <p>This page is not opened over <b>localhost</b> or <b>https</b>, so the browser can't encrypt your password. Open the planner at <b>http://localhost:8001/web/</b> on the computer running the server.</p>
+      <p>This page isn't opened over a secure connection (https), so the browser can't encrypt your password. Open the planner through its https link, or tick your courses by hand in <b>My courses</b>.</p>
       <div class="pi-row"><button data-x>Close</button></div>`);
     c.querySelector("[data-x]").onclick = close;
   }
