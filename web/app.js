@@ -91,6 +91,10 @@
     const term = terms.find((t) => t.id === state.target) || terms[0];
     const plan = P.planTerm(data, cat, profile, done, extra, term, { maxCredits: profile.maxCredits, force: state.added });
     renderPlan(term, plan, profile);
+    // hook for the other tabs (roadmap.js, timetable.js, data.js)
+    try {
+      document.dispatchEvent(new CustomEvent("planner:render", { detail: { data, cat, profile, done, extra, term, terms, plan, evaluation: ev } }));
+    } catch (e) { console.error(e); }
   }
 
   function renderDone(known, unknown, ev) {
