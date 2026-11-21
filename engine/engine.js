@@ -58,6 +58,76 @@
     return out;
   }
 
+  /* ---------------- Language (display strings only; ids like need.why / pred.status stay English) ---------------- */
+  let LANG = "en";
+  const TRACK_KO = { "Computer Science and Engineering": "컴퓨터공학", "Electronics Engineering": "전자공학", "Physics": "물리학", "Chemistry": "화학",
+    "Life Science": "생명과학", "Brain Science": "뇌과학", "Mechanical Engineering": "기계공학", "Materials Science and Engineering": "신소재공학",
+    "Chemical Engineering": "화학공학" };
+  const SHORT_KO = { CSE: "컴퓨터공학", EE: "전자공학", PHY: "물리학", CHEM: "화학", LS: "생명과학", BR: "뇌과학", MECH: "기계공학", MSE: "신소재공학", CE: "화학공학" };
+  const SEASON_KO = { spring: "봄학기", summer: "여름학기", fall: "가을학기", winter: "겨울학기", Spring: "봄학기", Summer: "여름학기", Fall: "가을학기", Winter: "겨울학기" };
+  const KO = {
+    "Basic Science — Math (mandatory)": "기초과학 — 수학 (필수)", "Basic Science — Math (choose 1)": "기초과학 — 수학 (택1)",
+    "Basic Science — Physics (mandatory)": "기초과학 — 물리 (필수)", "Basic Science — Physics lab": "기초과학 — 물리 실험",
+    "Basic Science — Chemistry (mandatory)": "기초과학 — 화학 (필수)", "Basic Science — Life Science": "기초과학 — 생명과학",
+    "Basic Science — Life Science lab": "기초과학 — 생명과학 실험", "Basic Engineering — CS (mandatory)": "기초공학 — 컴퓨터 (필수)",
+    "Basic Engineering — elective (choose 1)": "기초공학 — 선택 (택1)", "HSS — writing (mandatory)": "인문사회 — 글쓰기 (필수)",
+    "HSS — required for 2025+ entrants": "인문사회 — 2025학번 이후 필수", "Global Communication — English (mandatory)": "글로벌 커뮤니케이션 — 영어 (필수)",
+    "One of: Engineering Math II / Linear Algebra / Prob & Stats with R": "택1: 공학수학II / 선형대수 / R을 이용한 확률과 통계",
+    "General Physics Lab I or II": "일반물리실험 I 또는 II", "General Biology I or Introduction to Biology": "일반생물학 I 또는 생물학개론",
+    "Engineering elective: Creative Mech. Design / Intro Chem. Eng. / Circuit Theory (Lecture+Lab)": "공학 선택: 창의기계설계 / 화학공학개론 / 회로이론 (이론+실습)",
+    "Scientific Writing": "과학 글쓰기", "Academic Writing or Scientific Writing": "학술 글쓰기 또는 과학 글쓰기",
+    "Basic Science (Math + Phys/Chem/Bio)": "기초과학 (수학 + 물리/화학/생명)", "Basic Engineering — CS": "기초공학 — 컴퓨터",
+    "Basic Engineering — elective": "기초공학 — 선택", "Humanities & Social Sciences": "인문사회", "English": "영어",
+    "Basic total": "기초 합계", "Non-Track / Convergence": "비트랙 / 융합", "Research — UGRP": "연구 — UGRP",
+    "Field training — Internship": "현장실습 — 인턴십", "Advanced total": "심화 합계", "Graduation total": "졸업 학점 합계",
+    "Advanced credits (other track)": "심화 학점 (다른 트랙)", "Advanced credits": "심화 학점", "HSS elective credits": "인문사회 선택 학점",
+    "Non-Track/Convergence credits": "비트랙/융합 학점", "Advanced credits (convergence)": "심화 학점 (융합)", "Basic Science credits": "기초과학 학점",
+    "UGRP research (6 cr required)": "UGRP 연구 (6학점 필수)", "Scientific Writing fits with UGRP II": "UGRP II와 함께 듣기 좋은 과학 글쓰기",
+    "Internship (1 cr required) — fits a summer/winter session": "인턴십 (1학점 필수) — 계절학기에 적합", "Internship (1 cr required)": "인턴십 (1학점 필수)",
+    "Forced by user": "사용자가 직접 추가", "only seen in other seasons": "다른 학기에만 개설됨", "not in loaded tables": "개설 기록 없음",
+    "never offered in loaded terms; curriculum places it here": "개설 기록 없음; 교육과정상 이 학기", "no data for this season; curriculum guide": "이 학기 데이터 없음; 교육과정 가이드 기준",
+    "General Physics II (required for EE)": "일반물리 II (전자공학 필수)", "Circuit Theory & Measurement Lecture (required for EE)": "회로이론과 계측법 이론 (전자공학 필수)",
+    "Circuit Theory & Measurement Lab (required for EE)": "회로이론과 계측법 실습 (전자공학 필수)", "Linear Algebra (required for CSE)": "선형대수 (컴퓨터공학 필수)",
+    "General Physics II (required for Physics)": "일반물리 II (물리학 필수)", "General Chemistry II (required for Chemistry)": "일반화학 II (화학 필수)",
+    "General Biology I (required for Life Science)": "일반생물학 I (생명과학 필수)", "General Biology II (required for Life Science)": "일반생물학 II (생명과학 필수)",
+    "Creative Mechanical Design (required for MECH)": "창의기계설계 (기계공학 필수)", "General Chemistry II (required for MSE)": "일반화학 II (신소재공학 필수)",
+    "Introduction to Chemical Engineering (required for CE)": "화학공학개론 (화학공학 필수)",
+  };
+  const KO_RE = [
+    [/^(\w+) major required$/, (m, t) => `${SHORT_KO[t] || t} 전공 필수`],
+    [/^(\w+) minor required$/, (m, t) => `${SHORT_KO[t] || t} 부전공 필수`],
+    [/^(\w+) (major|minor) lab \(choose 1\)$/, (m, t, k) => `${SHORT_KO[t] || t} ${k === "minor" ? "부전공" : "전공"} 실험 (택1)`],
+    [/^Track: (.+)$/, (m, t) => `트랙: ${TRACK_KO[t] || t}`],
+    [/^Minor: (.+) \(≤6 shared cr\.\)$/, (m, t) => `부전공: ${TRACK_KO[t] || t} (공유 6학점 이하)`],
+    [/^2nd major: (.+) \(≤6 shared cr\.\)$/, (m, t) => `복수전공: ${TRACK_KO[t] || t} (공유 6학점 이하)`],
+    [/^Track elective \((.+)\)$/, (m, t) => `트랙 선택 (${t.split(", ").map((x) => SHORT_KO[x] || x).join(", ")})`],
+    [/^Advanced credits — track elective \((.+)\)$/, (m, t) => `심화 학점 — 트랙 선택 (${t.split(", ").map((x) => SHORT_KO[x] || x).join(", ")})`],
+    [/^Unlocks (\d+) required courses?$/, (m, n) => `필수 과목 ${n}개의 선수과목`],
+    [/^not offered since (\d+)$/, (m, y) => `${y}년 이후 미개설`],
+    [/^(\d+)\/(\d+) (Spring|Summer|Fall|Winter) terms$/, (m, a, b, sn) => `최근 ${SEASON_KO[sn]} ${b}번 중 ${a}번 개설`],
+    [/^(\d+) of: (.+)$/, (m, n, rest) => `${n}과목 이수: ${rest}`],
+  ];
+  const GROUP_KO = { Math: "수학", Physics: "물리", Chemistry: "화학", "Life Science": "생명과학", "Basic Engineering": "기초공학",
+    Humanities: "인문사회", English: "영어", Totals: "합계", Advanced: "심화", Track: "트랙" };
+  function trGroup(g) {
+    if (LANG !== "ko" || !g) return g;
+    if (GROUP_KO[g]) return GROUP_KO[g];
+    const m = /^Track: (\w+)( \(minor\))?$/.exec(g);
+    return m ? `트랙: ${SHORT_KO[m[1]] || m[1]}${m[2] ? " (부전공)" : ""}` : g;
+  }
+  function tr(str) {
+    if (LANG !== "ko" || !str || typeof str !== "string") return str;
+    if (KO[str]) return KO[str];
+    for (const [re, f] of KO_RE) if (re.test(str)) return str.replace(re, f);
+    return str;
+  }
+  function setLang(lang) { LANG = lang === "ko" ? "ko" : "en"; return LANG; }
+  const getLang = () => LANG;
+  const courseTitle = (c) => (c ? (LANG === "ko" && c.titleKo) || c.title || c.code : "");
+  const trackName = (name) => (LANG === "ko" && TRACK_KO[name]) || name;
+  const STATUS_KO = { confirmed: "개설 확정", likely: "개설 유력", possible: "개설 가능", unlikely: "개설 어려움", manual: "수동", "not offered": "미개설", unknown: "알 수 없음" };
+  const statusLabel = (st) => (LANG === "ko" && STATUS_KO[st]) || st;
+
   /* ---------------- Catalog ---------------- */
   function normalizeSemester(s) {
     if (s.year && s.season) return { ...s, id: semId(s.year, s.season), key: semKey(s.year, s.season), label: semLabel(s.year, s.season) };
@@ -90,7 +160,7 @@
         if (!restricted) c.restrictedOnly = false;
         // latest semester wins for course metadata (source of truth)
         if (!restricted || c.restrictedOnly) {
-          Object.assign(c, { title: r.title, credits: r.credits, category: r.category, field: r.field, area: r.area,
+          Object.assign(c, { title: r.title, titleKo: r.titleKo || c.titleKo, credits: r.credits, category: r.category, field: r.field, area: r.area,
             tracks: r.tracks, type: r.type, prereq: r.prereq, prereqRaw: r.prereqRaw, lastSeen: s.id, classification: r.classification });
         }
         if (!restricted) (c.offerings[s.id] = c.offerings[s.id] || []).push(r);
@@ -155,7 +225,7 @@
 
   function needsFor(data, cat, profile) {
     const C = (code) => cat.courses[code] || cat.courses[cat.equivOf(code).find((e) => cat.courses[e])] || null;
-    const name = (code) => (C(code) ? C(code).title : code);
+    const name = (code) => (C(code) ? courseTitle(C(code)) : code);
     const N = [];
     const all = (group, codes, why) => codes.forEach((code) => N.push({ group, kind: "any", label: name(code), any: [code], why }));
     const anyOf = (group, label, codes, why) => N.push({ group, kind: "any", label, any: codes, why });
@@ -187,7 +257,7 @@
       (spec.all || []).forEach((code) => N.push({ group: g, kind: "any", label: name(code), any: [code], why: `${t.short} ${mode} required`, track: tname, core: true }));
       if (spec.oneOf) N.push({ group: g, kind: "any", label: spec.oneOf.map(name).join(" or "), any: spec.oneOf, why: `${t.short} ${mode} lab (choose 1)`, track: tname, core: true });
       if (spec.nOf) N.push({ group: g, kind: "nOf", n: spec.nOf, of: spec.of, label: `${spec.nOf} of: ${spec.of.map(name).join(", ")}`, why: `${t.short} minor required`, track: tname, core: true });
-      (t.basic || []).forEach((b) => N.push({ group: g, kind: "any", label: b.label, any: b.any, why: b.label, track: tname, trackBasic: true }));
+      (t.basic || []).forEach((b) => N.push({ group: g, kind: "any", label: tr(b.label), any: b.any, why: b.label, track: tname, trackBasic: true }));
     };
     if (profile.track) trackNeeds(profile.track, "major");
     if (profile.track2 && profile.track2Mode !== "none" && profile.track2 !== profile.track) trackNeeds(profile.track2, profile.track2Mode);
@@ -258,7 +328,7 @@
 
   function evaluate(data, cat, profile, done, extra) {
     const has = makeHas(cat, done);
-    const needs = needsFor(data, cat, profile).map((n) => ({ ...n, met: needMet(n, has) }));
+    const needs = needsFor(data, cat, profile).map((n) => ({ ...n, label: tr(n.label), whyText: tr(n.why), groupText: trGroup(n.group), met: needMet(n, has) }));
     const totals = creditTotals(cat, profile, done, extra);
     // A credit line is closed only when it has the credits AND its required courses are passed: surplus credits
     // (e.g. extra physics) can't stand in for a missing required course. left = max(credits short, credits of
@@ -284,7 +354,7 @@
       const have = totals[c.id];
       const mandatoryLeft = lineNeeds(c).filter((n) => !n.met).reduce((s, n) => s + needCr(n), 0);
       const left = c.group === "Totals" ? Math.max(0, c.need - have) : Math.max(0, c.need - have, mandatoryLeft);
-      return { ...c, have, left, counted: c.need - left, mandatoryLeft, met: left === 0 };
+      return { ...c, label: tr(c.label), groupText: trGroup(c.group), have, left, counted: c.need - left, mandatoryLeft, met: left === 0 };
     });
     const graduated = needs.every((n) => n.met) && credits.every((c) => c.met);
     return { needs, credits, totals, graduated };
@@ -294,6 +364,11 @@
   function seasonOfGuide(g) { return g ? (g.endsWith("-1") ? "spring" : g.endsWith("-2") ? "fall" : null) : null; }
 
   function predictOffering(cat, code, target) {
+    const p = predictOfferingRaw(cat, code, target);
+    if (LANG === "ko" && p && p.history) return { ...p, history: tr(p.history) };
+    return p;
+  }
+  function predictOfferingRaw(cat, code, target) {
     const c = cat.courses[code];
     if (!c) return { prob: 0, status: "unknown" };
     if (c.pseudo) return { prob: target.season === "spring" || target.season === "fall" ? 1 : 0, status: "manual", sections: [] };
@@ -554,6 +629,7 @@
     }
     blocked.sort((a, b) => b.score - a.score);
     unlikely.sort((a, b) => b.score - a.score);
+    if (LANG === "ko") [picks, cands, unlikely].forEach((list) => list.forEach((x) => { x.reasons = x.reasons.map(tr); }));
     return { picks, credits, eligible: cands, blocked, unlikely, evaluation: ev, grade };
   }
 
@@ -589,6 +665,7 @@
   }
 
   const api = { parseSheetRows, buildCatalog, evaluate, planTerm, roadmap, predictOffering, regularity, roomForecast, nextTerms, sectionSig,
+    setLang, getLang, tr, trGroup, courseTitle, trackName, statusLabel, TRACK_KO,
     semesterTerm, nextTermFor, semesterIndexOf, guideIndex,
     slotsConflict, bucketOf, makeHas, missingPrereqs, normalizeSemester, semId, semKey, semLabel, SEASON_LABEL, DAYS, toMin };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Planner = api;

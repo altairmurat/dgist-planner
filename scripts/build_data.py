@@ -139,9 +139,21 @@ def load_offerings_json(path):
     return rows
 
 
+# Korean course titles (scripts/fetch_offerings.py --titles-ko); "(이,공)"-style degree markers stripped
+_tko_path = os.path.join(DATA_DIR, "offerings", "titles_ko.json")
+TITLES_KO = {}
+if os.path.exists(_tko_path):
+    for _c, _t in json.load(open(_tko_path, encoding="utf-8")).items():
+        _t = re.sub(r"\s*\((?:[이공반의자,·\s]|IC|EMI)+\)\s*$", "", _t).strip()
+        if _t and re.search(r"[가-힣]", _t):
+            TITLES_KO[_c] = _t
+
 semesters = []
 for sid, label, season, path in SEMESTER_FILES:
     rows = load_offerings_json(path) if path.endswith(".json") else load_semester(path)
+    for _r in rows:
+        if _r["code"] in TITLES_KO:
+            _r["titleKo"] = TITLES_KO[_r["code"]]
     semesters.append({"id": sid, "label": label, "season": season, "rows": rows})
 
 # ---------------------------------------------------------------------------
@@ -314,7 +326,7 @@ data = {
     ],
     "semesters": semesters,
     "curriculumOnly": [
-        {"code": c, "title": t, "credits": cr, "category": "Advanced", "field": "Major", "area": a,
+        {"code": c, "title": t, **({"titleKo": TITLES_KO[c]} if c in TITLES_KO else {}), "credits": cr, "category": "Advanced", "field": "Major", "area": a,
          "tracks": [{"name": n, "primary": i == 0} for i, n in enumerate(tr)], "prereq": p, "guide": g}
         for c, t, cr, a, tr, p, g in CURRICULUM_ONLY
     ],
