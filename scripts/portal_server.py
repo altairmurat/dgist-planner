@@ -20,7 +20,7 @@ Security model
 
 AI assistant: POST /api/assistant {messages:[{role,content}], context:{profile, done, target, plan, tracks}}
 -> {reply, actions:[{type:"add"|"remove", code} | {type:"set", field, value}]}. Provider: Gemini when GEMINI_API_KEY
-is set (env or ~/.gemini.env; model GEMINI_MODEL, default gemini-2.5-flash), otherwise Claude (claude-opus-5-5,
+is set (env or ~/.gemini.env; GEMINI_MODEL, or the GEMINI_MODELS fallback chain on overload/404), otherwise Claude (claude-opus-5-5,
 ANTHROPIC_API_KEY in env or ~/.anthropic.env). The course catalog is the system prompt, output is constrained to a
 JSON schema, and actions are validated against the catalog before they are returned. No key -> 503 and the UI uses
 its offline fallback. Limits: 20 requests / 10 min per IP, 20 messages x 2000 chars.
@@ -320,18 +320,27 @@ GEMINI_SCHEMA = {  # Gemini responseSchema (OpenAPI subset) mirroring ASSIST_SCH
 }
 
 
+GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"]
+
+
 def _ask_gemini(key, system, msgs):
     import httpx
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    models = [os.environ["GEMINI_MODEL"]] if os.environ.get("GEMINI_MODEL") else GEMINI_MODELS
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs],
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA, "maxOutputTokens": 4000},
     }
-    try:
-        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                       headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=60)
-    except httpx.HTTPError:
+    r = None
+    for model in models:  # newest first; overloaded (503/500) or retired (404) models fall through to the next
+        try:
+            r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                           headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=60)
+        except httpx.HTTPError:
+            continue
+        if r.status_code not in (404, 500, 503):
+            break
+    if r is None:
         raise ApiError(503, "could not reach the AI service")
     if r.status_code == 429:
         raise ApiError(429, "the AI service is busy, try again in a minute")
