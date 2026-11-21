@@ -47,7 +47,11 @@
   try { noBS = localStorage.getItem("dgistPlanner.nobs") === "1"; } catch (e) { /* ignore */ }
   const missingCourses = (ev, c) => {
     const pats = needGroupsFor(c);
-    return ev.needs.filter((n) => !n.met && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt)).map((n) => n.label);
+    const siblings = ev.credits.filter((x) => x.group === c.group && x.group !== "Totals").length;
+    const elective = /elective/i.test(c.label);
+    return ev.needs.filter((n) => !n.met && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt))
+      .filter((n) => siblings < 2 || /elective/i.test(`${n.label} ${n.why || ""}`) === elective)
+      .map((n) => n.label);
   };
   function drawWheel(d) {
     const host = $("wheel"); if (!host || !d.evaluation) return;
@@ -66,12 +70,13 @@
       return;
     }
     const sum = items.reduce((s, c) => s + weight(c), 0) || 1;
+    const seen = {}; const hueAt = items.map((c) => { const k = c.group; seen[k] = (seen[k] || 0) + 1; return hueOf(c) + (seen[k] - 1) * 28; });
     const cx = 160, cy = 160, r0 = 78, r1 = 150, gap = 0.022;
     let a = -Math.PI / 2;
     const slices = items.map((c, i) => {
       const span = (weight(c) / sum) * Math.PI * 2;
       const a0 = a + gap / 2, a1 = a + span - gap / 2; a += span;
-      const f = noBS ? 1 : Math.min(1, c.have / c.need), h = hueOf(c);
+      const f = noBS ? 1 : Math.min(1, c.have / c.need), h = hueAt[i];
       return `<g class="w-slice ${c.met ? "met" : ""}" data-i="${i}" style="--h:${h}">
         <path class="w-bg" d="${sector(cx, cy, r0, r1, a0, a1)}"/>
         <path class="w-fill" d="${sector(cx, cy, r0, r0 + (r1 - r0) * f, a0, a1)}"/>
@@ -87,7 +92,7 @@
         </svg>
         <div class="w-center" id="wCenter"></div>
       </div>
-      <ul class="w-legend">${items.map((c, i) => `<li data-i="${i}" style="--h:${hueOf(c)}" class="${c.met ? "met" : ""} ${wheelFilter === c.label ? "on" : ""}">
+      <ul class="w-legend">${items.map((c, i) => `<li data-i="${i}" style="--h:${hueAt[i]}" class="${c.met ? "met" : ""} ${wheelFilter === c.label ? "on" : ""}">
           <i></i><span class="wl-name">${esc(c.label)}</span>${noBS ? `<span class="wl-num wl-left">${c.need - c.have}<small> cr left</small></span>` : `<span class="wl-num">${c.have}<small>/${c.need}</small></span>`}
           <span class="wl-bar"><b style="width:${Math.min(100, (c.have / c.need) * 100)}%"></b></span>
           ${noBS ? (() => { const m = missingCourses(ev, c); return m.length ? `<span class="wl-todo">${m.slice(0, 4).map((x) => `<em>${esc(x)}</em>`).join("")}${m.length > 4 ? `<em>+${m.length - 4} more</em>` : ""}</span>` : ""; })() : ""}</li>`).join("")}</ul>`;
@@ -99,8 +104,8 @@
         return;
       }
       const c = items[i];
-      el.innerHTML = noBS ? `<b style="color:hsl(${hueOf(c)} 70% 45%)">${c.need - c.have}</b><span>${esc(c.label)}</span><small>cr left · ${c.have}/${c.need} done</small>`
-        : `<b style="color:hsl(${hueOf(c)} 70% 45%)">${c.have}<em>/${c.need}</em></b><span>${esc(c.label)}</span><small>${c.met ? "✓ complete" : `${c.need - c.have} cr to go`}</small>`;
+      el.innerHTML = noBS ? `<b style="color:hsl(${hueAt[i]} 70% 45%)">${c.need - c.have}</b><span>${esc(c.label)}</span><small>cr left · ${c.have}/${c.need} done</small>`
+        : `<b style="color:hsl(${hueAt[i]} 70% 45%)">${c.have}<em>/${c.need}</em></b><span>${esc(c.label)}</span><small>${c.met ? "✓ complete" : `${c.need - c.have} cr to go`}</small>`;
     };
     center(null);
     const hl = (i) => {
@@ -174,7 +179,7 @@
       t.picks.forEach((p) => { const k = p.bucket || "other"; by[k] = (by[k] || 0) + (p.c.credits || 0); });
       const segs = Object.entries(by).sort((a, b) => b[1] - a[1]);
       const done = cum >= 130;
-      return `<tr class="${done ? "tr-grad" : ""}">
+      return `<tr class="${done ? "tr-grad" : ""} ${(t.term.season === "summer" || t.term.season === "winter") ? "tr-season" : ""}">
         <th scope="row"><b>${esc(t.term.label)}</b><small>Year ${t.grade}</small></th>
         <td class="tr-load"><div class="tr-seg">${segs.map(([k, v]) => `<i style="width:${(v / cap) * 100}%;--h:${BUCKET_HUE[k] != null ? BUCKET_HUE[k] : 210}" title="${esc(BUCKET_NAME[k] || k)}: ${v} cr"></i>`).join("")}</div>
           <span class="tr-cr">${t.credits} cr</span></td>
@@ -237,7 +242,7 @@
     let cum = last && last.evaluation ? last.evaluation.totals.total : 0;
     rm.terms.forEach((t, i) => {
       cum += t.credits;
-      cols.push(`<div class="cm-col" style="--i:${i + 1}"><div class="cm-head"><b>${esc(t.term.label)}</b><small>Year ${t.grade} · ${t.credits} cr · ${cum}/130</small>
+      cols.push(`<div class="cm-col ${(t.term.season === "summer" || t.term.season === "winter") ? "cm-season" : ""}" style="--i:${i + 1}"><div class="cm-head"><b>${esc(t.term.label)}</b><small>Year ${t.grade} · ${t.credits} cr · ${cum}/130</small>
         <span class="cm-prog"><i style="width:${Math.min(100, (cum / 130) * 100)}%"></i></span></div>
         ${t.picks.map((p) => card(p.code, "", `<div class="cm-bk">${esc(BUCKET_NAME[p.bucket] || p.bucket || "")}</div>`)).join("")}</div>`);
     });
