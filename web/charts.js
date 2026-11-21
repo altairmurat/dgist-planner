@@ -45,37 +45,48 @@
   /* "No bullshit" mode: only what is still open; slice size = credits still missing */
   let noBS = false;
   try { noBS = localStorage.getItem("dgistPlanner.nobs") === "1"; } catch (e) { /* ignore */ }
+  let curProfile = null;
+  // track name a credit line belongs to: "Track: <name>" → that track; "2nd major …" / "… minor" → profile.track2
+  const trackOfLine = (c) => {
+    if (c.group !== "Track") return null;
+    const m = /^Track:\s*(.+)$/.exec(c.label);
+    if (m) return m[1].trim();
+    return curProfile ? curProfile.track2 : null;
+  };
   const openNeeds = (ev, c) => {
+    if (c.synthetic) return [];
+    const tn = trackOfLine(c);
+    if (tn) return ev.needs.filter((n) => !n.met && n.track === tn && !n.trackBasic); // basic-science prereqs of a track aren't track credits
     const pats = needGroupsFor(c);
     const siblings = ev.credits.filter((x) => x.group === c.group && x.group !== "Totals").length;
     const elective = /elective/i.test(c.label);
-    return ev.needs.filter((n) => !n.met && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt))
+    return ev.needs.filter((n) => !n.met && !n.track && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt))
       .filter((n) => siblings < 2 || /elective/i.test(`${n.label} ${n.why || ""}`) === elective);
   };
-  const missingCourses = (ev, c) => {
-    const pats = needGroupsFor(c);
-    const siblings = ev.credits.filter((x) => x.group === c.group && x.group !== "Totals").length;
-    const elective = /elective/i.test(c.label);
-    return ev.needs.filter((n) => !n.met && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt))
-      .filter((n) => siblings < 2 || /elective/i.test(`${n.label} ${n.why || ""}`) === elective)
-      .map((n) => n.label);
-  };
+  const missingCourses = (ev, c) => openNeeds(ev, c).map((n) => n.label);
   function drawWheel(d) {
     const host = $("wheel"); if (!host || !d.evaluation) return;
     const ev = d.evaluation;
-    const all = ev.credits.filter((c) => c.group !== "Totals" && c.need > 0);
-    // a requirement is only closed when its credits AND its mandatory courses are done
-    // (e.g. 27/27 basic-science credits but General Chemistry I not taken → still open)
+    curProfile = d.profile;
+    const lines = ev.credits.filter((c) => c.group !== "Totals" && c.need > 0);
+    // ONE calculation for both toggle states:
+    //   left(c)  = max(credits short, credits of its unmet mandatory courses)  (surplus credits can't replace a required course)
+    //   done(c)  = need − left  (what actually counts toward the line)
     const mandLeft = (c) => openNeeds(ev, c).reduce((s, n) => s + Math.min(...(n.any || n.all || []).map((code) => ((d.cat.courses[code] || {}).credits) || 3), 3), 0);
-    const leftOf = (c) => Math.max(c.need - c.have, mandLeft(c));
-    const items = noBS ? all.filter((c) => leftOf(c) > 0) : all;
-    const weight = (c) => noBS ? leftOf(c) : c.need;
+    const leftOf = (c) => c.synthetic ? c.need : Math.max(0, c.need - c.have, mandLeft(c));
+    const doneOf = (c) => Math.max(0, c.need - leftOf(c));
     const total = ev.credits.find((c) => c.label === "Graduation total") || { have: ev.totals.total, need: 130 };
-    const left = Math.max(0, total.need - total.have);
-    const openReq = all.filter((c) => leftOf(c) > 0).length;
+    const sumLeft = lines.reduce((s, c) => s + leftOf(c), 0);
+    const left = Math.max(Math.max(0, total.need - total.have), sumLeft);
+    // credits still needed for 130 that no specific requirement asks for → their own slice, so the slices add up to the centre
+    const free = left - sumLeft;
+    const all = free > 0 ? [...lines, { group: "Free", label: "Any courses to reach 130", have: 0, need: free, synthetic: true }] : lines;
+    const items = noBS ? all.filter((c) => leftOf(c) > 0) : lines;
+    const weight = (c) => noBS ? leftOf(c) : c.need;
+    const openReq = lines.filter((c) => leftOf(c) > 0).length;
     const toolbar = `<div class="w-toolbar"><button type="button" class="nobs-btn ${noBS ? "on" : ""}" id="nobsBtn" aria-pressed="${noBS}">
         <span class="nobs-dot"></span>Only what's left</button>
-        <span class="muted small">${noBS ? `${openReq} of ${all.length} requirements still open` : "Hide what you've already closed"}</span></div>`;
+        <span class="muted small">${noBS ? `${openReq} of ${lines.length} requirements still open` : "Hide what you've already closed"}</span></div>`;
     if (noBS && !items.length) {
       host.innerHTML = toolbar + `<div class="empty-chart">🎓 Nothing left. Every requirement is closed.</div>`;
       $("nobsBtn").addEventListener("click", toggleNoBS);
@@ -88,7 +99,7 @@
     const slices = items.map((c, i) => {
       const span = (weight(c) / sum) * Math.PI * 2;
       const a0 = a + gap / 2, a1 = a + span - gap / 2; a += span;
-      const f = noBS ? 1 : Math.min(1, c.have / c.need), h = hueAt[i];
+      const f = noBS ? 1 : doneOf(c) / c.need, h = hueAt[i];
       return `<g class="w-slice ${leftOf(c) === 0 ? "met" : ""}" data-i="${i}" style="--h:${h}">
         <path class="w-bg" d="${sector(cx, cy, r0, r1, a0, a1)}"/>
         <path class="w-fill" d="${sector(cx, cy, r0, r0 + (r1 - r0) * f, a0, a1)}"/>
@@ -105,19 +116,19 @@
         <div class="w-center" id="wCenter"></div>
       </div>
       <ul class="w-legend">${items.map((c, i) => `<li data-i="${i}" style="--h:${hueAt[i]}" class="${leftOf(c) === 0 ? "met" : ""} ${wheelFilter === c.label ? "on" : ""}">
-          <i></i><span class="wl-name">${esc(c.label)}</span>${noBS ? `<span class="wl-num wl-left">${leftOf(c)}<small> cr left</small></span>` : `<span class="wl-num">${c.have}<small>/${c.need}</small></span>`}
-          <span class="wl-bar"><b style="width:${Math.min(100, (c.have / c.need) * 100)}%"></b></span>
+          <i></i><span class="wl-name">${esc(c.label)}</span>${noBS ? `<span class="wl-num wl-left">${leftOf(c)}<small> cr left</small></span>` : `<span class="wl-num">${doneOf(c)}<small>/${c.need}</small></span>`}
+          <span class="wl-bar"><b style="width:${(doneOf(c) / c.need) * 100}%"></b></span>
           ${noBS ? (() => { const m = missingCourses(ev, c); return m.length ? `<span class="wl-todo">${m.slice(0, 4).map((x) => `<em>${esc(x)}</em>`).join("")}${m.length > 4 ? `<em>+${m.length - 4} more</em>` : ""}</span>` : ""; })() : ""}</li>`).join("")}</ul>`;
     const center = (i) => {
       const el = $("wCenter"); if (!el) return;
       if (i == null) {
-        el.innerHTML = noBS ? `<b>${left}</b><span>credits left</span><small>${items.length} requirement${items.length === 1 ? "" : "s"} open</small>`
+        el.innerHTML = noBS ? `<b>${left}</b><span>credits left</span><small>${openReq} requirement${openReq === 1 ? "" : "s"} open</small>`
           : `<b>${total.have}</b><span>of ${total.need} credits</span><small>${Math.round((total.have / total.need) * 100)}% done</small>`;
         return;
       }
       const c = items[i];
-      el.innerHTML = noBS ? `<b style="color:hsl(${hueAt[i]} 70% 45%)">${leftOf(c)}</b><span>${esc(c.label)}</span><small>cr left · ${c.have}/${c.need} done</small>`
-        : `<b style="color:hsl(${hueAt[i]} 70% 45%)">${c.have}<em>/${c.need}</em></b><span>${esc(c.label)}</span><small>${leftOf(c) === 0 ? "✓ complete" : `${leftOf(c)} cr to go${c.have >= c.need ? " (required course missing)" : ""}`}</small>`;
+      el.innerHTML = noBS ? `<b style="color:hsl(${hueAt[i]} 70% 45%)">${leftOf(c)}</b><span>${esc(c.label)}</span><small>cr left · ${doneOf(c)}/${c.need} counted</small>`
+        : `<b style="color:hsl(${hueAt[i]} 70% 45%)">${doneOf(c)}<em>/${c.need}</em></b><span>${esc(c.label)}</span><small>${leftOf(c) === 0 ? "✓ complete" : `${leftOf(c)} cr to go${c.have > doneOf(c) ? " (required course missing)" : ""}`}</small>`;
     };
     center(null);
     const hl = (i) => {
