@@ -1000,3 +1000,6 @@ body { background: var(--bg); }
 
 .tag-counts { background: var(--accent-soft); color: var(--accent-fg); }
 .check .counts { font-size: 12px; font-weight: 700; color: var(--accent-fg); background: var(--accent-soft); padding: 1px 7px; border-radius: 6px; margin-left: 4px; white-space: nowrap; }
+
+/* modal content swaps must not replay entrance animations */
+.wiz-body, .opt-extra { animation: none !important; }

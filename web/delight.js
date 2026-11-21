@@ -101,7 +101,11 @@
 
   function drawCourse() {
     const c = S.ctx(), code = drawerCode, x = course(c, code), el = $("drawer");
-    if (!x) { el.innerHTML = `<div class="drawer-back" data-dclose></div><aside class="drawer-panel"><button class="wiz-x" data-dclose>✕</button><h2>${esc(code)}</h2><p class="muted">Not in the catalog.</p></aside>`; return; }
+    if (!el.querySelector(".drawer-panel")) el.innerHTML = `<div class="drawer-back" data-dclose></div><aside class="drawer-panel"></aside>`;
+    const panel = el.querySelector(".drawer-panel");
+    const keep = panel.dataset.code === code ? panel.scrollTop : 0;
+    panel.dataset.code = code;
+    if (!x) { panel.innerHTML = `<button class="wiz-x" data-dclose>✕</button><h2>${esc(code)}</h2><p class="muted">Not in the catalog.</p>`; return; }
     const has = P.makeHas(c.cat, c.done);
     const passed = has(x.code);
     const pred = P.predictOffering(c.cat, x.code, c.term);
@@ -123,8 +127,8 @@
     const secs = (pred.sections || []).map((s) => `<div class="sec-row"><b>§${esc(s.sec)}</b><span>${s.slots.map((sl) => `${esc(sl.day)} ${esc(sl.start)}–${esc(sl.end)} <span class="room-tag">${esc(sl.room)}</span>`).join("<br>") || "time TBA"}</span><span class="muted">${esc(s.instructor || "")}</span></div>`).join("");
     const inPlan = !!document.querySelector(`#picks [data-remove="${CSS.escape(x.code)}"]`);
 
-    el.innerHTML = `<div class="drawer-back" data-dclose></div>
-      <aside class="drawer-panel" style="--h:${L.hue}">
+    panel.style.setProperty("--h", L.hue);
+    panel.innerHTML = `<div class="dr-wrap">
         <button class="wiz-x" data-dclose aria-label="Close">✕</button>
         <div class="dr-head">
           <div class="dr-code">${esc(x.code)} ${passed ? `<span class="badge ok">✓ passed</span>` : ""}</div>
@@ -155,7 +159,8 @@
           <div><span class="muted small">Room</span><b>${esc(reg.room || "—")}</b><small>${reg.roomTerms}/${reg.terms} terms</small></div>
           <div><span class="muted small">Starts</span><b>${esc(reg.time || "—")}</b><small>${reg.timeTerms}/${reg.terms} terms</small></div></div></section>` : ""}
         ${unlocks.length ? `<section class="dr-sec"><h3>Unlocks</h3><div class="chips">${unlocks.map((u) => `<a href="#" class="chip chip-link" data-course="${esc(u.code)}" title="${esc(u.title)}">${esc(u.code)}</a>`).join("")}</div></section>` : ""}
-      </aside>`;
+      </div>`;
+    panel.scrollTop = keep;
   }
 
   // click any course code in the app → drawer
