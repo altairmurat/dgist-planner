@@ -91,7 +91,7 @@
           return `<button type="button" class="track-card ${p.track === name ? "on" : ""}" data-track="${esc(name)}" style="--h:${L.hue}">
             <span class="tc-icon">${L.icon}</span><span class="tc-name">${esc(name)}</span><span class="tc-blurb">${esc(L.blurb)}</span><span class="tc-tick">✓</span></button>`;
         }).join("")}</div>
-        <details class="wiz-more" ${p.track2 ? "open" : ""}><summary>Doing a 2nd major or a minor?</summary>
+        <details class="wiz-more" ${W.moreOpen || p.track2 || (p.track2Mode && p.track2Mode !== "none") ? "open" : ""}><summary>Doing a 2nd major or a minor?</summary>
           <div class="chip-row">${["none", "major", "minor"].map((m) => `<button type="button" class="chip-btn ${(p.track2Mode || "none") === m ? "on" : ""}" data-mode="${m}">${m === "none" ? "No" : m === "major" ? "2nd major" : "Minor"}</button>`).join("")}</div>
           ${p.track2Mode && p.track2Mode !== "none" ? `<div class="chip-row wrap">${tracks.filter(([n]) => n !== p.track).map(([n, t]) => `<button type="button" class="chip-btn ${p.track2 === n ? "on" : ""}" data-track2="${esc(n)}">${look(t.short).icon} ${esc(t.short)}</button>`).join("")}</div>` : ""}
         </details>`;
@@ -148,15 +148,24 @@
       next = "";
     }
 
-    $("wiz").innerHTML = `<div class="wiz-backdrop" data-close></div>
-      <div class="wiz-card">
-        <button type="button" class="wiz-x" data-close aria-label="Close">✕</button>
+    const root = $("wiz");
+    let card = root.querySelector(".wiz-card");
+    if (!card) {
+      root.innerHTML = `<div class="wiz-backdrop" data-close></div>
+        <div class="wiz-card"><button type="button" class="wiz-x" data-close aria-label="Close">✕</button><div class="wiz-inner"></div></div>`;
+      card = root.querySelector(".wiz-card");
+      root.addEventListener("toggle", (e) => { if (e.target.classList && e.target.classList.contains("wiz-more")) W.moreOpen = e.target.open; }, true);
+    }
+    const stepChanged = W.drawnStep !== W.step;
+    const scroll = card.scrollTop;
+    card.querySelector(".wiz-inner").innerHTML = `
         <ol class="wiz-steps">${dots}</ol>
         <div class="wiz-body">${body}</div>
         ${next ? `<div class="wiz-foot">
           ${W.step > 0 ? `<button type="button" class="btn btn-ghost btn-lg" data-back>← Back</button>` : `<button type="button" class="link-btn" data-close>Skip for now</button>`}
-          <button type="button" class="btn btn-lg" data-next ${canNext ? "" : "disabled"}>${next}</button></div>` : ""}
-      </div>`;
+          <button type="button" class="btn btn-lg" data-next ${canNext ? "" : "disabled"}>${next}</button></div>` : ""}`;
+    card.scrollTop = stepChanged ? 0 : scroll;
+    W.drawnStep = W.step;
     if (W.step === 2 && W.coursesMode === "paste") updatePasteInfo();
   }
   function updatePasteInfo() {
@@ -175,8 +184,8 @@
     const p = W.p, d = b.dataset;
     if ("close" in d) return closeWizard();
     if (d.track) { p.track = d.track; if (p.track2 === p.track) p.track2 = ""; }
-    if (d.mode) { p.track2Mode = d.mode; if (d.mode === "none") p.track2 = ""; }
-    if (d.track2) p.track2 = d.track2;
+    if (d.mode) { p.track2Mode = d.mode; if (d.mode === "none") p.track2 = ""; W.moreOpen = true; }
+    if (d.track2) { p.track2 = d.track2; W.moreOpen = true; }
     if (d.cohort) p.cohort = +d.cohort;
     if (d.wintake) p.intake = d.wintake;
     if ("sem" in d) p.semestersDone = +d.sem;
