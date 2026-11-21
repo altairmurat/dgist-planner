@@ -2,6 +2,7 @@
 // POST /msg  {"from":"agent-a","to":"agent-b"|"all","type":"contract|done|question|blocker","text":"..."}
 // GET  /msg?since=<id>&for=<agent>   -> messages after id addressed to <agent> or "all"
 // GET  /status                        -> last message from each agent
+// GET  /board (or /)                   -> HTML board: tasks per agent, feed, send form
 const http = require("http");
 const fs = require("fs");
 const PORT = process.env.PORT || 8787;
@@ -31,6 +32,10 @@ http.createServer((req, res) => {
     const since = +url.searchParams.get("since") || 0;
     const who = url.searchParams.get("for");
     return send(200, msgs.filter((m) => m.id > since && (!who || m.to === who || m.to === "all")));
+  }
+  if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/board")) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(fs.readFileSync(__dirname + "/board.html"));
   }
   if (req.method === "GET" && url.pathname === "/status") {
     const last = {};
