@@ -32,7 +32,7 @@
   let phase = "idle";              // idle | thinking | typing
   let ctrl = null, stopReq = false; // AbortController of the running request
   let typing = null;               // { finish() } while a reply is being revealed
-  let ai = { state: "unknown", at: 0 }; // unknown | on | off (off = fall back to the local planner for a while)
+  let ai = { state: "unknown", at: 0 }; // unknown | on | busy (429/timeout/5xx, still tried) | off (not there: local planner for a while)
   let live = null;                 // last "planner:render" detail (plan + evaluation)
   const pendingAdd = new Map();    // code → time of the click (to tell "didn't fit" apart from "added")
   document.addEventListener("planner:render", (e) => { live = e.detail || null; });
@@ -204,11 +204,13 @@
     const t2 = p.track2 && p.track2Mode && p.track2Mode !== "none" ? ` + ${short(c, p.track2)} ${p.track2Mode === "minor" ? "minor" : "2nd major"}` : "";
     R.ctx.textContent = `Knows your profile: ${short(c, p.track)}${t2} · ${plural(c.done.size, "course")} passed · planning ${c.term.label}`;
     const offline = ai.state === "off" || navigator.onLine === false;
-    R.mode.className = "as-mode " + (offline ? "off" : ai.state === "on" ? "on" : "");
-    R.mode.innerHTML = offline ? `<i></i>Offline · course data only` : ai.state === "on" ? `<i></i>AI online` : `<i></i>AI`;
+    const busy = !offline && ai.state === "busy";
+    R.mode.className = "as-mode " + (offline || busy ? "off" : ai.state === "on" ? "on" : "");
+    R.mode.innerHTML = offline ? `<i></i>Offline · course data only` : busy ? `<i></i>AI busy · using course data` : ai.state === "on" ? `<i></i>AI online` : `<i></i>AI`;
     R.mode.title = offline ? "The AI service isn't reachable here, so answers come from the planner's own course data. They're exact but less conversational."
+      : busy ? "The AI is at its question limit or slow right now. Answers come from the course data until it recovers; every new question tries the AI again."
       : "Answers come from an AI model that sees your profile and the course catalog. Double-check before registering.";
-    R.note.textContent = offline ? "Offline answers use the same rules as the Plan tab." : "AI can make mistakes. Check the course page before registering.";
+    R.note.textContent = offline || busy ? "Course-data answers use the same rules as the Plan tab." : "AI can make mistakes. Check the course page before registering.";
   }
 
   /* ---------------- message rendering ---------------- */
@@ -489,14 +491,16 @@
   function fallback(text, e) {
     const st = e && e.status;
     const local = { ...safeLocal(text), source: "local" };
-    if (e && e.timeout) return { ...local, note: "The AI took too long to answer, so here's what the course data says. Press Try again to ask the AI once more." };
-    if (st === 429) return { ...local, note: "You've hit the AI's question limit for a few minutes, so this answer comes from the course data." };
+    // busy = the AI exists but can't answer right now; unlike "off", every new question still tries it first
+    if (e && e.timeout) { ai = { state: "busy", at: Date.now() }; return { ...local, note: "The AI took too long to answer, so here's what the course data says. Press Try again to ask the AI once more." }; }
+    if (st === 429) { ai = { state: "busy", at: Date.now() }; return { ...local, note: "The AI has hit its question limit for now, so this answer comes from the course data." }; }
     if (st === 404 || st === 405 || st === 501 || !st) {
       const first = ai.state !== "off";
       ai = { state: "off", at: Date.now() };
       return first ? { ...local, note: navigator.onLine === false ? "You're offline, so I'm answering from the course data loaded in this page." : "The AI isn't connected on this site, so I'm answering from the course data directly." } : local;
     }
     if (st === 503) { ai = { state: "off", at: Date.now() }; return { ...local, note: "The AI service isn't available right now, so this answer comes from the course data." }; }
+    ai = { state: "busy", at: Date.now() };
     return { ...local, note: "The AI had a hiccup, so this answer comes from the course data." };
   }
 
