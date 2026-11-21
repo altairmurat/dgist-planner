@@ -72,24 +72,40 @@
     const acts = (m.actions || []).map((a) => {
       if (a.type === "add") return `<button type="button" class="small-btn" data-add="${esc(a.code)}">+ ${esc(a.code)} to plan</button>`;
       if (a.type === "remove") return `<button type="button" class="small-btn" data-remove="${esc(a.code)}">− ${esc(a.code)}</button>`;
-      if (a.type === "set") return `<button type="button" class="small-btn" data-set="${esc(a.field)}" data-value="${esc(a.value)}">${esc(a.label || `${a.field} → ${a.value}`)}</button>`;
+      if (a.type === "set") return `<button type="button" class="small-btn" data-set="${esc(a.field)}" data-value="${esc(a.value)}">${esc(setLabel(a))}</button>`;
       return "";
     }).join("");
     return `<div class="as-msg bot"><div class="as-b">${m.html || esc(m.content).replace(/\n/g, "<br>")}${acts ? `<div class="as-acts">${acts}</div>` : ""}</div></div>`;
   }
 
   function applySet(field, value) {
-    const map = { track2: "track2", track2Mode: "track2Mode", maxCredits: "maxCredits", intake: "intake" };
-    const id = map[field]; if (!id || !$(id)) return;
-    $(id).value = value;
-    $(id).dispatchEvent(new Event("change", { bubbles: true }));
+    const ids = { track2: "track2", track2Mode: "track2Mode", maxCredits: "maxCredits", intake: "intake", seasonal: "seasonal" };
+    const el = $(ids[field]); if (!el) return;
+    if (el.type === "checkbox") el.checked = value === true || value === "true";
+    else el.value = String(value);
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function setLabel(a) {
+    if (a.label) return a.label;
+    const c = S.ctx(), short = (n) => ((c.data.tracks[n] || {}).short || n);
+    if (a.field === "track2") return a.value ? `Add ${short(a.value)} as 2nd track` : "Drop the 2nd track";
+    if (a.field === "track2Mode") return a.value === "minor" ? "Make it a minor" : a.value === "major" ? "Make it a 2nd major" : "No 2nd track";
+    if (a.field === "maxCredits") return `Set ${a.value} credits / semester`;
+    if (a.field === "seasonal") return a.value === true || a.value === "true" ? "Plan summer & winter sessions" : "Regular semesters only";
+    return `${a.field} → ${a.value}`;
   }
 
   async function ask(text) {
     if (busy) return;
     msgs.push({ role: "user", content: text }); busy = true; render();
     let ans = null;
-    try { ans = await askServer(); mode = "ai"; } catch (e) { ans = localAnswer(text); mode = "local"; }
+    try { ans = await askServer(); mode = "ai"; }
+    catch (e) {
+      if (e.status === 429) ans = { content: "Too many questions in a short time. Wait a few minutes and ask again." };
+      else if (e.status === 502) ans = { ...localAnswer(text), note: "The AI service had a hiccup, so this answer is from the offline matcher." };
+      else { ans = localAnswer(text); mode = "local"; }
+    }
+    if (ans.note) ans.html = `<p class="muted">${esc(ans.note)}</p>` + (ans.html || esc(ans.content || ""));
     msgs.push({ role: "assistant", ...ans });
     busy = false; saveHist(); render();
   }
@@ -101,7 +117,7 @@
     const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", credentials: "omit",
       body: JSON.stringify({ messages: msgs.map((m) => ({ role: m.role, content: m.content })).slice(-12),
         context: { profile: c.profile, done: [...c.done], target: c.term.id, plan, tracks } }) });
-    if (!r.ok) throw new Error("no assistant backend");
+    if (!r.ok) { const err = new Error("assistant " + r.status); err.status = r.status; throw err; }
     const j = await r.json();
     if (!j || typeof j.reply !== "string") throw new Error("bad reply");
     return { content: j.reply, actions: Array.isArray(j.actions) ? j.actions.slice(0, 12) : [] };
