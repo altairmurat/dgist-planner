@@ -70,6 +70,8 @@
   }
   window.PlannerToggleDone = toggleDone;
 
+  const BUCKET_LABEL = { track: "TRACK", track2: "2nd track", bsci: "Basic science", beng: "Basic engineering", beng_el: "Basic engineering elective",
+    hss: "Humanities", eng: "English", conv: "Convergence / non-track", ugrp: "UGRP", urp: "URP", intern: "Internship" };
   /* ================= course drawer ================= */
   let drawerCode = null;
   function openCourse(code) {
@@ -129,7 +131,7 @@
           <h2 class="dr-title">${esc(x.title || "")}</h2>
           <div class="dr-tags">
             <span class="tag">${x.credits} credits</span>
-            ${x.category ? `<span class="tag">${esc(x.category)}</span>` : ""}
+            ${(() => { const b = P.bucketOf ? P.bucketOf(x, c.profile) : null; const nm = BUCKET_LABEL[b]; return nm ? `<span class="tag tag-counts">Counts toward: ${esc(nm === "TRACK" ? (shortOf(c.profile.track) + " major") : nm)}</span>` : (x.category ? `<span class="tag">${esc(x.category)}</span>` : ""); })()}
             ${x.area ? `<span class="tag">${esc(x.area)}</span>` : ""}
             ${x.guide ? `<span class="tag">Guide: year ${esc(x.guide.replace("-", ", sem "))}</span>` : ""}
             ${(x.tracks || []).map((t) => `<span class="tag tag-track">${t.primary ? "★ " : ""}${esc(shortOf(t.name))}</span>`).join("")}
