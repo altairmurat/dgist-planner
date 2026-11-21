@@ -13,6 +13,10 @@ Security model
   object is dropped after success, failure, 3 wrong codes or 5 minutes.
 - POSTs must come from an allowed Origin (same host); responses are Cache-Control: no-store.
 - At most 5 login starts per client IP per 10 minutes (protects the DGIST account from lockout).
+  Behind a tunnel/reverse proxy run with --behind-proxy so the real client IP comes from CF-Connecting-IP /
+  X-Forwarded-For (only trusted when the TCP peer is localhost).
+- Only web/, engine/ and data/*.json are served; everything else (.git, scripts/, bus/ logs) is 404.
+- --cors ORIGIN (repeatable) lets a static copy of the page on another origin call /api/portal.
 """
 import argparse, base64, json, os, secrets, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -162,9 +166,25 @@ def api_code(body, ip):
             sessions.pop(sid, None)
 
 
+PUBLIC_PREFIXES = ("/web/", "/engine/engine.js", "/data/data.json")
+OPTS = {"behind_proxy": False, "cors": set()}
+
+
 class Handler(SimpleHTTPRequestHandler):
     server_version = "planner"
     sys_version = ""
+
+    def client_ip(self):
+        peer = self.client_address[0]
+        if OPTS["behind_proxy"] and peer in ("127.0.0.1", "::1"):
+            fwd = self.headers.get("CF-Connecting-IP") or (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            if fwd:
+                return fwd
+        return peer
+
+    def _cors_origin(self):
+        o = self.headers.get("Origin", "")
+        return o if o in OPTS["cors"] else ""
 
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
@@ -175,6 +195,10 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         if self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
+            o = self._cors_origin()
+            if o:
+                self.send_header("Access-Control-Allow-Origin", o)
+                self.send_header("Vary", "Origin")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()
@@ -190,7 +214,17 @@ class Handler(SimpleHTTPRequestHandler):
     def _origin_ok(self):
         origin = self.headers.get("Origin", "")
         host = self.headers.get("Host", "")
-        return bool(origin) and urlparse(origin).netloc == host
+        return bool(origin) and (urlparse(origin).netloc == host or origin in OPTS["cors"])
+
+    def do_OPTIONS(self):
+        if self.path.startswith("/api/") and self._cors_origin():
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
+            return self.end_headers()
+        self.send_response(403)
+        self.end_headers()
 
     def do_GET(self):
         if self.path == "/api/portal/key":
@@ -201,7 +235,25 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/web/")
             return self.end_headers()
+        path = urlparse(self.path).path
+        if path == "/web":
+            self.send_response(301)
+            self.send_header("Location", "/web/")
+            return self.end_headers()
+        if ".." in path or not path.startswith(PUBLIC_PREFIXES) or "/." in path:
+            return self._json(404, {"error": "not found"})
         return super().do_GET()
+
+    def do_HEAD(self):
+        path = urlparse(self.path).path
+        if ".." in path or not path.startswith(PUBLIC_PREFIXES) or "/." in path:
+            self.send_response(404)
+            return self.end_headers()
+        return super().do_HEAD()
+
+    def list_directory(self, path):  # no directory listings
+        self.send_error(404)
+        return None
 
     def do_POST(self):
         routes = {"/api/portal/start": api_start, "/api/portal/code": api_code}
@@ -217,7 +269,7 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(n))
             if body.get("kid") != KEY_ID:
                 raise ApiError(409, "server key changed, reload the page")
-            return self._json(200, fn(body, self.client_address[0]))
+            return self._json(200, fn(body, self.client_ip()))
         except ApiError as e:
             return self._json(e.status, {"error": str(e)})
         except Exception as e:
@@ -228,7 +280,11 @@ def main():
     ap = argparse.ArgumentParser(description="DGIST planner + portal import backend")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8001)
+    ap.add_argument("--behind-proxy", action="store_true", help="trust CF-Connecting-IP / X-Forwarded-For from a local tunnel")
+    ap.add_argument("--cors", action="append", default=[], help="extra origin allowed to call /api/portal (repeatable)")
     a = ap.parse_args()
+    OPTS["behind_proxy"] = a.behind_proxy
+    OPTS["cors"] = set(a.cors)
     if a.host not in ("127.0.0.1", "localhost", "::1"):
         print("WARNING: listening beyond localhost; browsers only allow the encrypted login over https or localhost.", file=sys.stderr)
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
