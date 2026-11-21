@@ -54,7 +54,8 @@ class AssistantBase(unittest.TestCase):
     def setUp(self):
         ps._assist_cache.clear()
         ps.assist_hits.clear()
-        ps._assist.update(system="CATALOG", codes={"CSE201", "CSE204"}, tracks={"Electronics Engineering"})
+        ps._assist.update(system="CATALOG", codes={"CSE201", "CSE204"}, tracks={"Electronics Engineering"}, equiv={"BE201": {"CSE204"}, "CSE204": {"BE201"}})
+        ps._assist.pop("last_good_model", None)
         os.environ.pop("GEMINI_MODEL", None)
         self.patches = [mock.patch.object(ps, "_env_key", lambda name, f: KEY if name == "GEMINI_API_KEY" else "")]
         for p in self.patches:
@@ -105,6 +106,27 @@ class FallThrough(AssistantBase):
         out, fake = self.ask(lambda m, n: Resp(403))
         self.assertEqual(out.status, 503)
         self.assertEqual(len(fake.calls), 1)
+
+    def test_model_that_answered_goes_first_next_time(self):
+        good = {"reply": "ok", "actions": []}
+        self.ask(lambda m, n: Resp(429) if n <= 2 else ok(good))
+        _, fake = self.ask(lambda m, n: ok(good), b=body("another question"))
+        self.assertEqual(fake.calls, [ps.GEMINI_MODELS[2]], "sticky model skips the exhausted ones")
+
+    def test_completed_equivalents_are_sent(self):
+        b = body("what next?", done=["BE201"], profile={"cohort": 2025})
+        captured = {}
+        def script(m, n):
+            return ok({"reply": "ok", "actions": []})
+        fake = FakeHttpx(script)
+        orig = fake.__call__
+        def spy(url, **kw):
+            captured["body"] = kw.get("json")
+            return orig(url, **kw)
+        with mock.patch.object(httpx, "post", spy), redirect_stderr(self.err):
+            ps.api_assistant(b, "1.2.3.9")
+        text = captured["body"]["contents"][-1]["parts"][0]["text"]
+        self.assertIn('"completed_equivalents": ["CSE204"]', text)
 
     def test_lite_models_are_in_the_chain(self):
         self.assertIn("gemini-3.1-flash-lite", ps.GEMINI_MODELS)
