@@ -167,7 +167,7 @@
   /* ===================== roadmap cache ===================== */
   let rmKey = "", rmVal = null;
   function roadmapFor(d) {
-    const key = JSON.stringify([d.profile, [...(d.done || [])].sort(), d.term && d.term.id, d.cat.semesters.length]);
+    const key = JSON.stringify([d.profile, [...(d.done || [])].sort(), d.term && d.term.id, d.cat.semesters.length, d.extra || {}]);
     if (key === rmKey) return rmVal;
     rmKey = key;
     try { rmVal = P.roadmap(d.data, d.cat, d.profile, d.done, d.extra || {}, d.term, 10); } catch (e) { console.error(e); rmVal = null; }
