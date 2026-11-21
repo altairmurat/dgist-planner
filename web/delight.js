@@ -291,7 +291,8 @@
   });
   // portal-import.js fires this right before it reloads the page: keep the per-semester history
   document.addEventListener("planner:portal-import", (e) => {
-    try { const res = e.detail && e.detail.result; if (res && res.terms) localStorage.setItem(HIST, JSON.stringify({ at: Date.now(), terms: res.terms, failed: res.failed || [], inProgress: res.inProgress || [] })); } catch (err) { /* ignore */ }
+    try { const res = e.detail && e.detail.result; const cur = res && res.current && res.current.courses && res.current.courses.length ? [{ year: res.current.year, season: res.current.season, current: true, courses: res.current.courses.map((c) => ({ ...c, grade: "" })) }] : [];
+    if (res && res.terms) localStorage.setItem(HIST, JSON.stringify({ at: Date.now(), terms: [...res.terms, ...cur], failed: res.failed || [], inProgress: res.inProgress || [] })); } catch (err) { /* ignore */ }
     try { localStorage.setItem("dgistPlanner.onboarded.v1", "1"); } catch (err) { /* ignore */ }
   });
   function syncSettings(d) {

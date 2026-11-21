@@ -160,23 +160,31 @@
   }
 
   function viewResult(r) {
+    const cur = r.current && r.current.courses && r.current.courses.length ? r.current : null;
     const terms = (r.terms || []).map((t) => `<li><b>${esc(t.year)} ${esc(t.season)}</b> ${t.courses.map((c) => esc(c.code) + (c.grade ? ` <span style="opacity:.6">${esc(c.grade)}</span>` : "")).join(", ")}</li>`).join("");
     const c = shell(`<h2 id="pi-title">Found ${r.done.length} passed course${r.done.length === 1 ? "" : "s"}</h2>
       <p>${r.cohort ? `Enrolled ${esc(r.cohort)} (${r.intake === "fall" ? "fall intake" : "spring intake"}) · ` : ""}${r.semestersDone} semester${r.semestersDone === 1 ? "" : "s"} completed${r.failed && r.failed.length ? ` · not counted: ${r.failed.map(esc).join(", ")}` : ""}${r.inProgress && r.inProgress.length ? ` · in progress: ${r.inProgress.map(esc).join(", ")}` : ""}</p>
       <ul class="pi-terms">${terms}</ul>
+      ${cur ? `<div class="pi-current"><b>This semester (in progress): ${esc(cur.year)} ${esc(cur.season)}</b>
+        <ul class="pi-terms">${cur.courses.map((x) => `<li>${esc(x.code)} <span style="opacity:.7">${esc(x.title || "")}</span> <span style="opacity:.6">${esc(x.credits)} cr</span></li>`).join("")}</ul>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-current style="width:auto;margin:0"> Count this semester as completed</label>
+        <p style="margin-top:4px">Leave it off to plan around them: they stay out of your passed courses.</p></div>` : ""}
+      ${(r.warnings || []).map((w) => `<p class="pi-err" style="color:var(--warn,#c47f00)">${esc(w)}</p>`).join("")}
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-merge style="width:auto;margin:0"> Keep courses I already entered</label>
       <div class="pi-row"><button data-x>Cancel</button><button class="primary" data-apply>Use these courses</button></div>`);
     c.querySelector("[data-x]").onclick = close;
-    c.querySelector("[data-apply]").onclick = () => apply(r, c.querySelector("[data-merge]").checked);
+    c.querySelector("[data-apply]").onclick = () => apply(r, c.querySelector("[data-merge]").checked, !!(c.querySelector("[data-current]") || {}).checked);
   }
 
-  function apply(r, merge) {
+  function apply(r, merge, countCurrent) {
     let st = {};
     try { st = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (e) { /* storage blocked */ }
     const prev = merge ? String(st.doneText || "").split(/[\s,;]+/).filter(Boolean) : [];
-    const codes = [...new Set([...prev, ...r.done])];
+    const cur = countCurrent && r.current ? r.current : null;
+    const codes = [...new Set([...prev, ...r.done, ...(cur ? cur.courses.map((x) => x.code) : [])])];
     st.doneText = codes.join(", ");
-    st.profile = { ...(st.profile || {}), semestersDone: r.semestersDone };
+    const regularCur = cur && (cur.season === "spring" || cur.season === "fall") ? 1 : 0;
+    st.profile = { ...(st.profile || {}), semestersDone: r.semestersDone + regularCur };
     if (r.cohort) st.profile.cohort = r.cohort;
     if (r.intake) st.profile.intake = r.intake;
     st.added = []; st.removed = []; st.sections = {};
