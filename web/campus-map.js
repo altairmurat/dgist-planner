@@ -539,15 +539,15 @@
       <div class="cmp-head">
         <div>
           <h2>Campus map</h2>
-          <p class="lead">Drag and zoom the map, click a building to see its floors, or get walking directions between any two rooms.</p>
+          <p class="lead">Click a building to see its floors. Pick two rooms to get walking directions.</p>
         </div>
-        <div class="cmp-when" title="Rooms with a class at this time light up">
-          <span class="cmp-when-lbl">Busy at</span>
-          <div class="cmp-days" role="group" aria-label="Day">${DAYS.slice(0, 5).map((d) => `<button type="button" data-day="${d}">${d}</button>`).join("")}</div>
-          <input type="range" id="cmTime" min="480" max="1260" step="15" aria-label="Time of day">
-          <b id="cmTimeLbl" class="num"></b>
-          <button type="button" class="small-btn" id="cmNow">Now</button>
-        </div>
+        <details class="cmp-when" id="cmWhen">
+          <summary title="Rooms with a class at this time are highlighted on the map"><span class="cmp-live"></span>Busy rooms <b id="cmWhenLbl" class="num"></b><span class="cmp-caret">▾</span></summary>
+          <div class="cmp-when-pop">
+            <div class="cmp-days" role="group" aria-label="Day">${DAYS.slice(0, 5).map((d) => `<button type="button" data-day="${d}">${d}</button>`).join("")}</div>
+            <div class="cmp-when-row"><input type="range" id="cmTime" min="480" max="1260" step="15" aria-label="Time of day"><b id="cmTimeLbl" class="num"></b><button type="button" class="small-btn" id="cmNow">Now</button></div>
+          </div>
+        </details>
       </div>
       <div class="cmp-grid">
         <div class="cmp-mapwrap">
@@ -558,27 +558,28 @@
             <button type="button" data-zoom="fit" aria-label="Show whole campus">⤢</button>
           </div>
           <div class="cmp-floors" id="cmFloorPick" hidden></div>
-          <div class="cmp-compass" aria-hidden="true"><span>N</span>▲</div>
           <div class="cmp-legend">
-            <span><i class="cmp-acad"></i>Academic</span><span><i class="cmp-res"></i>Research</span><span><i class="cmp-lib"></i>Library</span>
-            <span><i class="cmp-dorm"></i>Housing</span><span><i class="cmp-sport"></i>Sports</span><span><i class="cmp-busy-i"></i>Class now</span>
+            <span><i class="cmp-acad"></i>Classes</span><span><i class="cmp-res"></i>Research</span><span><i class="cmp-dorm"></i>Housing</span><span><i class="cmp-busy-i"></i>Busy now</span>
           </div>
         </div>
         <aside class="cmp-side">
-          <div class="cmp-route">
-            <h3>Directions</h3>
+          <div class="cmp-tabs" role="tablist">
+            <button type="button" role="tab" data-side="route" aria-selected="true">Directions</button>
+            <button type="button" role="tab" data-side="myday" aria-selected="false">Between my classes</button>
+          </div>
+          <div class="cmp-route" data-pane="route">
             <div class="cmp-ft">
               <label>From <input id="cmFrom" list="cmPlaces" placeholder="E7-L21" autocomplete="off" spellcheck="false"></label>
               <button type="button" class="cmp-swap" id="cmSwap" title="Swap" aria-label="Swap from and to">⇅</button>
               <label>To <input id="cmTo" list="cmPlaces" placeholder="E4-224" autocomplete="off" spellcheck="false"></label>
             </div>
             <div class="cmp-route-opts">
-              <label class="cmp-check"><input type="checkbox" id="cmStepFree"> Step-free (elevators only)</label>
-              <button type="button" class="btn" id="cmGo">Show route</button>
+              <label class="cmp-check"><input type="checkbox" id="cmStepFree"> ♿ Step-free</label>
+              <button type="button" class="btn" id="cmGo">Go</button>
             </div>
-            <div id="cmSteps" class="cmp-steps"><p class="small muted">Tip: click a room on a floor plan below and choose “from here” / “to here”.</p></div>
+            <div id="cmSteps" class="cmp-steps"><p class="small muted">Type two rooms, e.g. <b>E7-L21</b> → <b>E4-224</b>, or click a room on the floor plan.</p></div>
           </div>
-          <div class="cmp-myday" id="cmMyDay"></div>
+          <div class="cmp-myday" id="cmMyDay" data-pane="myday" hidden></div>
         </aside>
       </div>
       <div class="cmp-floorpane">
@@ -589,7 +590,7 @@
         <div id="cmRouteFloors" class="cmp-route-floors" hidden></div>
         <div class="cmp-fp-scroll"><svg class="cmp-fp" id="cmFp" xmlns="${NS}"></svg></div>
         <div class="cmp-roominfo" id="cmRoomInfo" hidden></div>
-        <p class="small muted cmp-note">Map and E7 floor plan are drawn from DGIST's official campus and Consilience Hall guides; other floor plans are schematic (rooms placed along one corridor by number). Walking times assume ${WALK} m/min.</p>
+        <p class="small muted cmp-note">E7 floors follow the official Consilience Hall guide; other buildings are schematic. Walking at ${WALK} m/min.</p>
       </div>
       <datalist id="cmPlaces"></datalist>`;
     st.root = root;
@@ -745,6 +746,16 @@
     $("#cmTime").addEventListener("input", (e) => { st.min = +e.target.value; refreshBusy(); });
     $("#cmNow").addEventListener("click", () => { setNow(true); refreshBusy(); });
     $("#cmGo").addEventListener("click", () => runRoute());
+    const sideTab = (name) => {
+      R.querySelectorAll("[data-side]").forEach((b) => b.setAttribute("aria-selected", String(b.getAttribute("data-side") === name)));
+      R.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.getAttribute("data-pane") !== name; });
+    };
+    st.sideTab = sideTab;
+    R.querySelector(".cmp-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-side]"); if (b) sideTab(b.getAttribute("data-side")); });
+    // route as soon as both rooms are picked (datalist choice or leaving the field), no extra button press needed
+    [$("#cmFrom"), $("#cmTo")].forEach((i) => i.addEventListener("change", () => { if ($("#cmFrom").value.trim() && $("#cmTo").value.trim()) runRoute(); }));
+    // the "Busy rooms" popover closes when clicking elsewhere
+    document.addEventListener("click", (e) => { const w = $("#cmWhen"); if (w && w.open && !w.contains(e.target)) w.open = false; });
     [$("#cmFrom"), $("#cmTo")].forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); runRoute(); } }));
     $("#cmSwap").addEventListener("click", () => { const a = $("#cmFrom").value; $("#cmFrom").value = $("#cmTo").value; $("#cmTo").value = a; if (st.route) runRoute(); });
     $("#cmStepFree").checked = st.stepFree;
@@ -756,6 +767,7 @@
       const b = e.target.closest("[data-set]"); if (!b) return;
       const which = b.getAttribute("data-set"), code = b.getAttribute("data-code");
       $(which === "from" ? "#cmFrom" : "#cmTo").value = code;
+      st.sideTab && st.sideTab("route");
       const other = $(which === "from" ? "#cmTo" : "#cmFrom").value;
       if (other.trim()) runRoute(); else $(which === "from" ? "#cmTo" : "#cmFrom").focus();
     });
@@ -771,7 +783,7 @@
       const d = e.target.closest("[data-myday]");
       if (d) { st.myDay = d.getAttribute("data-myday"); renderMyDay(); return; }
       const leg = e.target.closest("[data-leg]");
-      if (leg) { const [a, z] = leg.getAttribute("data-leg").split("|"); $("#cmFrom").value = a; $("#cmTo").value = z; runRoute(); }
+      if (leg) { const [a, z] = leg.getAttribute("data-leg").split("|"); $("#cmFrom").value = a; $("#cmTo").value = z; st.sideTab && st.sideTab("route"); runRoute(); }
     });
   }
   function persist() {
@@ -820,6 +832,7 @@
     R.querySelectorAll(".cmp-days [data-day]").forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute("data-day") === st.day)));
     R.querySelector("#cmTime").value = st.min;
     R.querySelector("#cmTimeLbl").textContent = fmtMin(st.min);
+    const wl = R.querySelector("#cmWhenLbl"); if (wl) wl.textContent = `· ${st.day} ${fmtMin(st.min)}`;
     const busy = busyNow(), per = {};
     Object.keys(busy).forEach((r) => { const b = r.split("-")[0]; per[b] = (per[b] || 0) + 1; });
     R.querySelectorAll("#cmLabels .cmp-lbl").forEach((g) => {
