@@ -51,12 +51,17 @@
   /* ---------- profile form ---------- */
   /* default target term = the student's next semester of study (fall intake aware), if we can plan it */
   function defaultTarget() {
+    // first term after the loaded timetables = the next semester anyone can still register for
+    const loaded = new Set(cat.semesters.map((s) => s.id));
+    const upcoming = (terms.find((x) => !loaded.has(x.id)) || terms[terms.length - 1]).id;
     try {
       const t = P.nextTermFor ? P.nextTermFor(state.profile) : null;
       if (t && terms.some((x) => x.id === t.id)) return t.id;
       if (t && t.key > terms[terms.length - 1].key) return terms[terms.length - 1].id;
+      // the student's next semester of study is already in the past (e.g. cohort 2023, few semesters entered)
+      if (t && t.key < terms[0].key) return upcoming;
     } catch (e) { /* older engine */ }
-    return terms[cat.semesters.length].id;
+    return upcoming;
   }
   /* plannable terms: loaded tables (last 2 years) + upcoming ones; summer/winter only when profile.seasonal */
   function fillTerms() {
