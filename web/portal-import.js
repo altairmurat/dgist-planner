@@ -67,14 +67,24 @@
   .pi-inline-btn{margin:0 0 8px}`;
   function ensureCss() { if (!$("#pi-css")) { const s = document.createElement("style"); s.id = "pi-css"; s.textContent = CSS; document.head.appendChild(s); } }
 
-  let back = null;
-  function close() { if (back) { back.remove(); back = null; document.removeEventListener("keydown", onKey); } }
-  function onKey(e) { if (e.key === "Escape") close(); }
+  const PENDING = "dgistPlanner.piPending", RESUME = "dgistPlanner.piResume", LASTID = "dgistPlanner.piUser";
+  const ss = {
+    get(k) { try { const v = JSON.parse(sessionStorage.getItem(k) || "null"); return v && (!v.expiresAt || v.expiresAt > Date.now()) ? v : null; } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } },
+    del(k) { try { sessionStorage.removeItem(k); } catch (e) { /* ignore */ } },
+  };
+  const lastId = { get() { try { return localStorage.getItem(LASTID) || ""; } catch (e) { return ""; } }, set(v) { try { localStorage.setItem(LASTID, v); } catch (e) { /* ignore */ } } };
+
+  let back = null, step = "";
+  function close() { if (back) { back.remove(); back = null; document.removeEventListener("keydown", onKey); } step = ""; }
+  // backdrop / Escape: never kill a running request; on the code step just hide (the login stays pending)
+  function dismiss() { if (step === "wait") return; close(); }
+  function onKey(e) { if (e.key === "Escape") dismiss(); }
   function shell(inner) {
     ensureCss();
     if (!back) {
       back = document.createElement("div"); back.className = "pi-back";
-      back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
+      back.addEventListener("mousedown", (e) => { if (e.target === back) dismiss(); });
       document.addEventListener("keydown", onKey);
       document.body.appendChild(back);
     }
@@ -100,12 +110,13 @@
   }
 
   function viewLogin(err) {
+    step = "login";
     let mode = "manual", via = "email";
     const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
       <p>Fills in the courses you've passed, your enrollment year and semesters. Failed or withdrawn courses are skipped.</p>
-      <form autocomplete="off">
-        <label>Portal login ID<input name="user" placeholder="name.surname" autocomplete="username" required></label>
-        <label>Password<input name="pass" type="password" autocomplete="current-password" required></label>
+      <form method="post" action="javascript:void(0)">
+        <label>Portal login ID<input name="username" id="pi-username" placeholder="name.surname" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(lastId.get())}" required></label>
+        <label>Password<input name="password" id="pi-password" type="password" autocomplete="current-password" required></label>
         <label>Send the 2-step code by</label>
         <div class="pi-seg" data-via><button type="button" data-v="email" class="on">E-mail</button><button type="button" data-v="sms">SMS</button></div>
         <label>Enter the code</label>
@@ -126,40 +137,56 @@
     seg("[data-mode]", "data-m", (m) => { mode = m; c.querySelector("[data-gmail]").hidden = m !== "auto"; });
     c.querySelector("[data-x]").onclick = close;
     const form = c.querySelector("form");
+    if (lastId.get()) { const pw = c.querySelector("#pi-password"); if (pw) setTimeout(() => pw.focus(), 0); }
     form.onsubmit = async (e) => {
       e.preventDefault();
       const f = new FormData(form);
-      const payload = { user: String(f.get("user") || "").trim(), pass: String(f.get("pass") || ""), via };
+      const payload = { user: String(f.get("username") || "").trim(), pass: String(f.get("password") || ""), via };
       if (mode === "auto") { payload.gmailUser = String(f.get("gmailUser") || "").trim(); payload.gmailPass = String(f.get("gmailPass") || ""); }
-      form.reset();
+      // let the browser offer "Save password" after a successful login (the form must not be reset before that)
+      let cred = null;
+      try { if (window.PasswordCredential) cred = new PasswordCredential({ id: payload.user, password: payload.pass, name: payload.user }); } catch (err) { cred = null; }
       viewWait(mode === "auto" ? "Logging in and waiting for the code in Gmail…" : `Logging in and asking DGIST to send a code by ${via === "sms" ? "SMS" : "e-mail"}…`);
       try {
         const res = await post("start", await seal(payload));
-        payload.pass = ""; payload.gmailPass = "";
-        if (res.done) viewResult(res.result); else viewCode(res.sid, res.via);
-      } catch (ex) { payload.pass = ""; payload.gmailPass = ""; viewLogin(ex.message); }
+        lastId.set(payload.user);
+        if (cred && navigator.credentials && navigator.credentials.store) navigator.credentials.store(cred).catch(() => {});
+        if (res.done) viewResult(res.result);
+        else { ss.set(PENDING, { sid: res.sid, via: res.via, expiresAt: Date.now() + (res.expiresIn || 300) * 1000 }); viewCode(res.sid, res.via); }
+      } catch (ex) { viewLogin(ex.message); }
+      finally { payload.pass = ""; payload.gmailPass = ""; cred = null; form.reset(); }
     };
   }
-  function viewWait(msg) { shell(`<h2 id="pi-title">Import from DGIST portal</h2><p>${esc(msg)}</p><p>This takes 5–20 seconds.</p>`); }
+  function viewWait(msg) { step = "wait"; shell(`<h2 id="pi-title">Import from DGIST portal</h2><p>${esc(msg)}</p><p>This takes 5–20 seconds.</p>`); }
 
   function viewCode(sid, via, err) {
+    step = "code";
     const c = shell(`<h2 id="pi-title">Enter the code</h2>
       <p>DGIST sent a 6-digit code by ${via === "sms" ? "SMS" : "e-mail"}. It expires in a few minutes.</p>
       <form autocomplete="off"><input name="code" class="pi-code" inputmode="numeric" maxlength="6" pattern="\\d{6}" placeholder="••••••" autocomplete="one-time-code" required>
       ${err ? `<div class="pi-err">${esc(err)}</div>` : ""}${LOCK}
-      <div class="pi-row"><button type="button" data-x>Cancel</button><button class="primary" type="submit">Import courses</button></div></form>`);
-    c.querySelector("[data-x]").onclick = close;
+      <p style="font-size:12.5px">You can close this window and come back: the login waits here for a few minutes.</p>
+      <div class="pi-row"><button type="button" data-x>Cancel import</button><button class="primary" type="submit">Import courses</button></div></form>`);
+    const x = c.querySelector("[data-x]");
+    x.onclick = () => {
+      if (!x.dataset.armed) { x.dataset.armed = "1"; x.textContent = "Yes, cancel the import"; return; }
+      ss.del(PENDING); close();
+    };
     const form = c.querySelector("form");
     form.onsubmit = async (e) => {
       e.preventDefault();
       const code = String(new FormData(form).get("code") || "").replace(/\D/g, "");
       viewWait("Checking the code and reading your courses…");
-      try { const res = await post("code", { sid, ...(await seal({ code })) }); viewResult(res.result); }
-      catch (ex) { if (/expired|start again/i.test(ex.message)) viewLogin(ex.message); else viewCode(sid, via, ex.message); }
+      try { const res = await post("code", { sid, ...(await seal({ code })) }); ss.del(PENDING); viewResult(res.result); }
+      catch (ex) { if (/expired|start again/i.test(ex.message)) { ss.del(PENDING); viewLogin(ex.message); } else viewCode(sid, via, ex.message); }
     };
   }
 
   function viewResult(r) {
+    step = "result";
+    if (r.resume && r.resume.sid) ss.set(RESUME, { sid: r.resume.sid, key: r.resume.key, left: r.resume.left, expiresAt: Date.now() + (r.resume.expiresIn || 0) * 1000 });
+    else ss.del(RESUME);
+    r = { ...r, resume: undefined };
     const cur = r.current && r.current.courses && r.current.courses.length ? r.current : null;
     const terms = (r.terms || []).map((t) => `<li><b>${esc(t.year)} ${esc(t.season)}</b> ${t.courses.map((c) => esc(c.code) + (c.grade ? ` <span style="opacity:.6">${esc(c.grade)}</span>` : "")).join(", ")}</li>`).join("");
     const c = shell(`<h2 id="pi-title">Found ${r.done.length} passed course${r.done.length === 1 ? "" : "s"}</h2>
@@ -195,9 +222,28 @@
     location.replace(location.pathname + location.hash);
   }
 
+  function viewRefresh(tok) {
+    step = "refresh";
+    const mins = Math.max(1, Math.round((tok.expiresAt - Date.now()) / 60000));
+    const c = shell(`<h2 id="pi-title">Refresh from DGIST portal</h2>
+      <p>You logged in a little while ago, so the planner can read your courses again <b>without a password or code</b> (for about ${mins} more min).</p>
+      <div class="pi-row"><button type="button" data-login>Log in again</button><button class="primary" type="button" data-go>Refresh my courses</button></div>`);
+    c.querySelector("[data-login]").onclick = () => { ss.del(RESUME); viewLogin(); };
+    c.querySelector("[data-go]").onclick = () => doResume(tok);
+  }
+  async function doResume(tok) {
+    viewWait("Reading your courses from the portal…");
+    try { const res = await post("resume", await seal({ sid: tok.sid, key: tok.key })); viewResult(res.result); }
+    catch (ex) { ss.del(RESUME); viewLogin(/expired|ended|log in/i.test(ex.message) ? "Your saved DGIST session ended. Log in again." : ex.message); }
+  }
+
   async function open() {
     if (!window.isSecureContext || !window.crypto || !crypto.subtle) return viewInsecure();
     try { await serverKey(); } catch (e) { return viewMissing(); }
+    const pending = ss.get(PENDING);
+    if (pending) return viewCode(pending.sid, pending.via);
+    const tok = ss.get(RESUME);
+    if (tok) return viewRefresh(tok);
     viewLogin();
   }
 
@@ -214,5 +260,5 @@
     box.parentNode.insertBefore(b, box);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addDefaultButton); else addDefaultButton();
-  window.PortalImport = { open };
+  window.PortalImport = { open, canRefresh: () => !!ss.get(RESUME), pending: () => !!ss.get(PENDING) };
 })();

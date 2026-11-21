@@ -327,6 +327,15 @@
     toast("🔐 Opening the online planner. Your profile and courses come along.");
   }, true);
   document.addEventListener("planner:render", () => markImport());
+  // a live portal session (sessionStorage token from portal-import.js) → the import buttons become "Refresh"
+  document.addEventListener("planner:render", () => {
+    const PI = window.PortalImport; if (!PI || !PI.canRefresh) return;
+    const tag = PI.pending && PI.pending() ? "Enter the DGIST code" : PI.canRefresh() ? "Refresh from portal" : null;
+    document.querySelectorAll(".import-hero [data-portal-import], .topbar [data-portal-import]").forEach((b) => {
+      if (!b.dataset.label) b.dataset.label = b.textContent;
+      b.textContent = tag ? (b.closest(".topbar") ? "🔄 " + tag : tag) : b.dataset.label;
+    });
+  });
 
   /* ================= confetti ================= */
   function confetti(n) {

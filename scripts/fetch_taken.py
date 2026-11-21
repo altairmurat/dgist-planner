@@ -471,12 +471,42 @@ class Sugang:
         return parse_registered(r.text)
 
 
-def current_registered(user, pwd, today=None):
-    """-> {year, season, courses:[{code, sec, title, credits}]} for the running semester (raises on failure)."""
+def dump_cookies(client):
+    """httpx client cookies -> plain list (for the encrypted in-memory resume store; never written to disk)."""
+    return [{"n": c.name, "v": c.value, "d": c.domain or "", "p": c.path or "/", "s": bool(c.secure), "e": c.expires}
+            for c in client.cookies.jar]
+
+
+def load_cookies(client, items):
+    jar = client.cookies.jar
+    for c in items or []:
+        d = c.get("d", "")
+        jar.set_cookie(http.cookiejar.Cookie(0, c["n"], c["v"], None, False, d, bool(d), d.startswith("."), c.get("p", "/"), True,
+                                             bool(c.get("s")), c.get("e"), False, None, None, {}))
+
+
+def current_registered(user, pwd, today=None, keep=None):
+    """-> {year, season, courses:[{code, sec, title, credits}]} for the running semester (raises on failure).
+    keep (dict): receives the logged-in sugang state {cookies, student_no, csrf} for a later resume."""
     year, season = current_term(today)
     sg = Sugang()
     try:
         sg.login(user, pwd)
+        out = {"year": year, "season": season, "courses": sg.registered(year, season)}
+        if keep is not None:
+            keep["sugang"] = {"cookies": dump_cookies(sg.s), "student_no": sg.student_no, "csrf": sg.csrf}
+        return out
+    finally:
+        sg.close()
+
+
+def current_registered_resume(state, today=None):
+    """Same as current_registered, from a saved sugang session (no password)."""
+    year, season = current_term(today)
+    sg = Sugang()
+    try:
+        load_cookies(sg.s, state.get("cookies"))
+        sg.student_no, sg.csrf = state.get("student_no", ""), state.get("csrf", "")
         return {"year": year, "season": season, "courses": sg.registered(year, season)}
     finally:
         sg.close()
