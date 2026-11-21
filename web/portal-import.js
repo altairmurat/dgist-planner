@@ -114,6 +114,8 @@
     let mode = "manual", via = "email";
     const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
       <p>Fills in the courses you've passed, your enrollment year and semesters. Failed or withdrawn courses are skipped.</p>
+      ${savedAvail ? `<button type="button" class="primary" data-saved style="width:100%;margin-top:10px">Use saved login (this computer)</button>
+        <p style="text-align:center;font-size:12.5px;margin:8px 0 0">or log in with another account</p>` : ""}
       <form method="post" action="javascript:void(0)">
         <label>Portal login ID<input name="username" id="pi-username" placeholder="name.surname" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(lastId.get())}" required></label>
         <label>Password<input name="password" id="pi-password" type="password" autocomplete="current-password" required></label>
@@ -136,6 +138,16 @@
     seg("[data-via]", "data-v", (v) => (via = v));
     seg("[data-mode]", "data-m", (m) => { mode = m; c.querySelector("[data-gmail]").hidden = m !== "auto"; });
     c.querySelector("[data-x]").onclick = close;
+    const sb = c.querySelector("[data-saved]");
+    if (sb) sb.onclick = async () => {
+      viewWait(`Logging in with the saved login and asking DGIST to send a code by ${via === "sms" ? "SMS" : "e-mail"}…`);
+      try {
+        const k = await serverKey();
+        const res = await post("start-saved", { kid: k.kid, via });
+        if (res.done) viewResult(res.result);
+        else { ss.set(PENDING, { sid: res.sid, via: res.via, expiresAt: Date.now() + (res.expiresIn || 300) * 1000 }); viewCode(res.sid, res.via); }
+      } catch (ex) { viewLogin(ex.message); }
+    };
     const form = c.querySelector("form");
     if (lastId.get()) { const pw = c.querySelector("#pi-password"); if (pw) setTimeout(() => pw.focus(), 0); }
     form.onsubmit = async (e) => {
@@ -238,9 +250,19 @@
     catch (ex) { ss.del(RESUME); viewLogin(/expired|ended|log in/i.test(ex.message) ? "Your saved DGIST session ended. Log in again." : ex.message); }
   }
 
+  let savedAvail = false, savedChecked = false;
+  async function checkSaved() {
+    if (savedChecked) return savedAvail;
+    savedChecked = true;
+    try { const r = await fetch(`${API}/saved`, { cache: "no-store", credentials: "omit" }); savedAvail = r.ok && !!(await r.json()).available; }
+    catch (e) { savedAvail = false; }
+    return savedAvail;
+  }
+
   async function open() {
     if (!window.isSecureContext || !window.crypto || !crypto.subtle) return viewInsecure();
     try { await serverKey(); } catch (e) { return viewMissing(); }
+    await checkSaved();
     const pending = ss.get(PENDING);
     if (pending) return viewCode(pending.sid, pending.via);
     const tok = ss.get(RESUME);

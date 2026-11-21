@@ -257,10 +257,17 @@ def api_start(body, ip):
     d = decrypt(body.get("enc") or {})
     user, pwd = str(d.get("user", "")).strip(), str(d.get("pass", ""))
     via = "sms" if d.get("via") == "sms" else "email"
+    gmail = (str(d["gmailUser"]), str(d["gmailPass"])) if d.get("gmailUser") and d.get("gmailPass") else None
+    d.clear()
     if not user or not pwd:
         raise ApiError(400, "login and password are required")
     if user.isdigit():
         raise ApiError(400, "use your portal login ID (e.g. name.surname), not the student number")
+    return login_flow(user, pwd, via, ip, gmail)
+
+
+def login_flow(user, pwd, via, ip, gmail=None):
+    """DGIST login -> 2FA code request -> sid (or the full result when the code is read from Gmail)."""
     portal = ft.Portal()
     box = None
     try:
@@ -271,8 +278,8 @@ def api_start(body, ip):
             raise
         box = start_current(user, pwd)  # sugang needs the same password; start it before it is dropped
         since = portal.request_code(via)
-        if d.get("gmailUser") and d.get("gmailPass"):  # automatic: read the code from Gmail
-            code = ft.code_from_gmail(str(d["gmailUser"]), str(d["gmailPass"]), since, wait=120)
+        if gmail:  # automatic: read the code from Gmail
+            code = ft.code_from_gmail(gmail[0], gmail[1], since, wait=120)
             portal.submit_code(code)
             return {"done": True, "result": with_resume(finish(portal, box), portal, box, ip)}
     except ft.AuthError as e:
@@ -281,7 +288,7 @@ def api_start(body, ip):
         raise ApiError(503, f"{type(e).__name__}: {str(e)[:160]}")
     finally:
         del pwd
-        d.clear()
+        gmail = None
     sid = secrets.token_urlsafe(24)
     with lock:
         sessions[sid] = {"portal": portal, "exp": time.time() + SESSION_TTL, "tries": 0, "ip": ip, "current": box}
@@ -320,6 +327,82 @@ def api_code(body, ip):
     finally:
         with lock:
             sessions.pop(sid, None)
+
+
+# ---- "Use saved login (this computer)": host owner only ---------------------------
+# Reads DGIST_USER / DGIST_PASS (optional GMAIL_USER / GMAIL_APP_PASS) literally from ~/.dgist.env.
+# Reachable only from a browser on this machine, never through the tunnel: see local_owner_ok().
+SAVED_ENV = os.path.join(os.path.expanduser("~"), ".dgist.env")
+TUNNEL_HEADERS = ("CF-Connecting-IP", "CF-Ray", "CF-Visitor", "CF-IPCountry", "X-Forwarded-For", "X-Forwarded-Host",
+                  "X-Forwarded-Proto", "X-Real-IP", "Forwarded", "True-Client-IP")
+
+
+def read_saved(path=None):
+    """KEY=VALUE lines, parsed as plain text (never sourced/evaluated). -> dict with the four known keys only."""
+    out = {}
+    try:
+        with open(path or SAVED_ENV, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                if k.startswith("export "):
+                    k = k[7:].strip()
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                    v = v[1:-1]
+                if k in ("DGIST_USER", "DGIST_PASS", "GMAIL_USER", "GMAIL_APP_PASS"):
+                    out[k] = v
+    except OSError:
+        return {}
+    return out
+
+
+def saved_available():
+    s = read_saved()
+    ok = bool(s.get("DGIST_USER") and s.get("DGIST_PASS"))
+    s.clear()
+    return ok
+
+
+def local_owner_ok(h, post):
+    """All must hold: loopback TCP peer, no proxy/tunnel headers, Host = localhost:<port> / 127.0.0.1:<port>,
+    and (POST) Origin = http://<that host>; (GET) any Origin / Sec-Fetch-Site must be same-origin."""
+    peer = (h.client_address or ("",))[0]
+    if peer not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+        return False
+    if any(h.headers.get(x) for x in TUNNEL_HEADERS):
+        return False
+    port = h.server.server_address[1]
+    host = (h.headers.get("Host") or "").strip().lower()
+    if host not in (f"localhost:{port}", f"127.0.0.1:{port}"):
+        return False
+    origin = (h.headers.get("Origin") or "").strip().lower()
+    site = (h.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site and site != "same-origin":
+        return False
+    if post:
+        return origin == f"http://{host}"
+    return not origin or origin == f"http://{host}"
+
+
+def api_start_saved(body, ip):
+    if not rate_ok(ip):
+        raise ApiError(429, "too many failed logins, wait 10 minutes (protects your DGIST account from lockout)")
+    via = "sms" if body.get("via") == "sms" else "email"
+    s = read_saved()
+    user, pwd = s.get("DGIST_USER", "").strip(), s.get("DGIST_PASS", "")
+    gmail = (s["GMAIL_USER"], s["GMAIL_APP_PASS"]) if s.get("GMAIL_USER") and s.get("GMAIL_APP_PASS") and body.get("gmail") is not False else None
+    s.clear()
+    if not user or not pwd:
+        raise ApiError(404, "not found")
+    try:
+        return login_flow(user, pwd, via, ip, gmail)
+    finally:
+        del pwd
+        gmail = None
 
 
 PUBLIC_PREFIXES = ("/web/", "/engine/engine.js", "/data/data.json")
@@ -385,6 +468,10 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/portal/key":
             return self._json(200, {"kid": KEY_ID, "alg": "RSA-OAEP-256+A256GCM", "pem": PUB_PEM})
+        if self.path == "/api/portal/saved":
+            if local_owner_ok(self, post=False) and saved_available():
+                return self._json(200, {"available": True})
+            return self._json(404, {"error": "not found"})
         if self.path.startswith("/api/"):
             return self._json(404, {"error": "not found"})
         if self.path in ("/", ""):
@@ -412,7 +499,10 @@ class Handler(SimpleHTTPRequestHandler):
         return None
 
     def do_POST(self):
-        routes = {"/api/portal/start": api_start, "/api/portal/code": api_code, "/api/portal/resume": api_resume, "/api/assistant": api_assistant}
+        if self.path == "/api/portal/start-saved" and not local_owner_ok(self, post=True):
+            return self._json(404, {"error": "not found"})
+        routes = {"/api/portal/start": api_start, "/api/portal/code": api_code, "/api/portal/resume": api_resume,
+                  "/api/portal/start-saved": api_start_saved, "/api/assistant": api_assistant}
         fn = routes.get(self.path)
         if not fn:
             return self._json(404, {"error": "not found"})
