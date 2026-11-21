@@ -13,7 +13,8 @@ Minimal extract of dgist-sdk (client.py login + 2FA, services/student.py SSO):
 Usage:
   uv run --with 'httpx[http2]' --with brotli python3 scripts/fetch_taken.py [--send sms] [--code prompt] [--json out.json]
 
-Env (optional, otherwise asked): DGIST_USER, DGIST_PASS, GMAIL_USER, GMAIL_APP_PASS.
+Env (optional, otherwise asked): DGIST_USER (login ID, e.g. name.surname — not the student number),
+DGIST_PASS, DGIST_STUDENT_NO (fallback if the portal page doesn't show it), GMAIL_USER, GMAIL_APP_PASS.
 Secrets are only sent to *.dgist.ac.kr / imap.gmail.com and never written anywhere.
 """
 import argparse, email, email.utils, getpass, imaplib, json, os, re, sys, time
@@ -357,6 +358,7 @@ def main():
         gmail_pass = os.getenv("GMAIL_APP_PASS") or getpass.getpass("Gmail app password: ")
 
     p = Portal(debug=a.debug)
+    p.student_no = os.getenv("DGIST_STUDENT_NO", "")
     try:
         p.login(user, pwd)
         del pwd
