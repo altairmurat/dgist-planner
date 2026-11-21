@@ -1,0 +1,441 @@
+/* DGIST course planner engine — pure logic, no DOM.
+   Works in the browser (window.Planner) and in Node (module.exports). */
+(function (root) {
+  "use strict";
+
+  const SEASON_ORDER = { spring: 1, summer: 2, fall: 3, winter: 4 };
+  const SEASON_LABEL = { spring: "Spring", summer: "Summer", fall: "Fall", winter: "Winter" };
+  const RESTRICTED_DEPT = "Department of Semiconductor Engineering";
+  const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  const semKey = (year, season) => year * 10 + SEASON_ORDER[season];
+  const semId = (year, season) => `${year}-${season}`;
+  const semLabel = (year, season) => `${year} ${SEASON_LABEL[season]}`;
+  const baseCode = (c) => c.replace(/[a-z]+$/, "");
+  const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+
+  /* ---------------- Excel row parsing (mirrors build_data.py) ---------------- */
+  const DAY_RE = /(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(\d\d:\d\d)-(\d\d:\d\d)\(([^)]*)\)/g;
+  const CODE_RE = /\(([A-Z]{2,5}\d{3}[a-z]?)\)/g;
+
+  function parseSlots(s) {
+    const out = []; let m; DAY_RE.lastIndex = 0;
+    while ((m = DAY_RE.exec(s || ""))) out.push({ day: m[1], start: m[2], end: m[3], room: m[4].trim().replace(/\s*-\s*/g, "-") });
+    return out;
+  }
+  function parsePrereq(s) {
+    if (!s || !s.trim()) return [];
+    return s.split(/,\s*(?=\([A-Z]{2,5}\d{3})/).map((g) => [...g.matchAll(CODE_RE)].map((m) => m[1])).filter((g) => g.length);
+  }
+  function parseTracks(s) {
+    return (s || "").split("/").map((t) => t.trim()).filter(Boolean).map((t) => {
+      let name = t.replace("(*)", "").trim();
+      if (name === "Computer science and Engineering") name = "Computer Science and Engineering";
+      return { name, primary: t.endsWith("(*)") };
+    });
+  }
+  /* rows: array of arrays (sheet_to_json header:1). Returns parsed section rows. */
+  function parseSheetRows(rows) {
+    const hi = rows.findIndex((r) => r && r.some((c) => String(c).trim() === "Course Number"));
+    if (hi < 0) throw new Error("Could not find a 'Course Number' header row — is this an OfferedCourses export?");
+    const hdr = rows[hi].map((h) => String(h).trim());
+    const col = (r, name) => { const i = hdr.indexOf(name); return i < 0 ? "" : String(r[i] == null ? "" : r[i]).trim(); };
+    const out = [];
+    for (const r of rows.slice(hi + 1)) {
+      const code = col(r, "Course Number");
+      if (!code) continue;
+      out.push({
+        code, sec: col(r, "Section"),
+        title: col(r, "Course Title").replace(/\s*-\s*EMI \(English-Medium Instruction\) course/, "").trim(),
+        instructor: col(r, "Instructor"), dept: col(r, "Department"), classification: col(r, "Classification"),
+        category: col(r, "Course Category"), field: col(r, "Course Fields"), area: col(r, "Course Areas"),
+        tracks: parseTracks(col(r, "Track")), credits: parseFloat(col(r, "Credit")) || 0,
+        type: col(r, "Theory/Lab"), english: col(r, "Delivered in English") === "Y",
+        slots: parseSlots(col(r, "Day/Time/Class Room")), prereqRaw: col(r, "Prerequisite Course"),
+        prereq: parsePrereq(col(r, "Prerequisite Course")), remarks: col(r, "Remarks"),
+      });
+    }
+    return out;
+  }
+
+  /* ---------------- Catalog ---------------- */
+  function normalizeSemester(s) {
+    if (s.year && s.season) return { ...s, id: semId(s.year, s.season), key: semKey(s.year, s.season), label: semLabel(s.year, s.season) };
+    const year = parseInt(s.label, 10);
+    return { ...s, year, id: semId(year, s.season), key: semKey(year, s.season), label: semLabel(year, s.season) };
+  }
+
+  function buildCatalog(data, semestersIn) {
+    const semesters = semestersIn.map(normalizeSemester).sort((a, b) => a.key - b.key);
+    // equivalence classes: explicit list + same base code (BS201a ≈ BS201b)
+    const parent = {};
+    const find = (x) => (parent[x] === undefined || parent[x] === x ? (parent[x] = x) : (parent[x] = find(parent[x])));
+    const union = (a, b) => { parent[find(a)] = find(b); };
+    const allCodes = new Set();
+    semesters.forEach((s) => s.rows.forEach((r) => allCodes.add(r.code)));
+    data.curriculumOnly.forEach((c) => allCodes.add(c.code));
+    data.equiv.forEach((g) => g.forEach((c) => { allCodes.add(c); union(g[0], c); }));
+    const byBase = {};
+    allCodes.forEach((c) => { const b = baseCode(c); if (byBase[b]) union(byBase[b], c); else byBase[b] = c; });
+    const classOf = {};
+    allCodes.forEach((c) => { const r = find(c); (classOf[r] = classOf[r] || []).push(c); });
+    const equivOf = (c) => classOf[find(c)] || [c];
+
+    const courses = {};
+    for (const s of semesters) {
+      for (const r of s.rows) {
+        const restricted = r.dept === RESTRICTED_DEPT;
+        let c = courses[r.code];
+        if (!c) c = courses[r.code] = { code: r.code, offerings: {}, restrictedOnly: true };
+        if (!restricted) c.restrictedOnly = false;
+        // latest semester wins for course metadata (source of truth)
+        if (!restricted || c.restrictedOnly) {
+          Object.assign(c, { title: r.title, credits: r.credits, category: r.category, field: r.field, area: r.area,
+            tracks: r.tracks, type: r.type, prereq: r.prereq, prereqRaw: r.prereqRaw, lastSeen: s.id, classification: r.classification });
+        }
+        if (!restricted) (c.offerings[s.id] = c.offerings[s.id] || []).push(r);
+      }
+    }
+    for (const cc of data.curriculumOnly) {
+      if (equivOf(cc.code).some((e) => courses[e] && !courses[e].restrictedOnly)) continue;
+      courses[cc.code] = { ...cc, offerings: {}, restrictedOnly: false, curriculumOnly: true };
+    }
+    for (const code of Object.keys(courses)) {
+      const c = courses[code];
+      if (c.restrictedOnly) { delete courses[code]; continue; }
+      if ((!c.prereq || !c.prereq.length) && data.pdfPrereq[code]) c.prereq = data.pdfPrereq[code];
+      c.guide = data.guideSem[code] || c.guide || null;
+      c.level = parseInt((code.match(/\d/) || ["1"])[0], 10);
+    }
+    // research pseudo-courses (codes not published in the offered-course tables)
+    courses.UGRP1 = { code: "UGRP1", title: "UGRP I", credits: 3, category: "Advanced", field: "Research", area: "UGRP", tracks: [], prereq: [], offerings: {}, guide: "3-1", level: 3, pseudo: true };
+    courses.UGRP2 = { code: "UGRP2", title: "UGRP II", credits: 3, category: "Advanced", field: "Research", area: "UGRP", tracks: [], prereq: [["UGRP1"]], offerings: {}, guide: "3-2", level: 3, pseudo: true };
+    return { semesters, courses, equivOf };
+  }
+
+  /* ---------------- Profile helpers ---------------- */
+  function bucketOf(c, profile) {
+    if (!c) return "other";
+    if (profile.cohort >= 2025 && (c.code === "BE201")) return "track";
+    const a = c.area;
+    if (["Mathematics", "Physics", "Chemistry", "Biology"].includes(a)) return "bsci";
+    if (a === "Computer Engineering") return "beng";
+    if (a === "Engineering Selection") return "beng_el";
+    if (a === "Writing·Reading") return "hss";
+    if (a === "English") return "eng";
+    if (a === "Track" || a === "Major Advanced") return "track";
+    if (a === "Non-Track/Convergence") return "conv";
+    if (a === "UGRP") return "ugrp";
+    if (a === "URP") return "urp";
+    if (a === "Thesis") return "thesis";
+    if (a === "Internship") return "intern";
+    return c.category === "Basic" ? "basic_other" : "adv_other";
+  }
+  function tracksOf(c, profile) {
+    if (profile.cohort >= 2025 && c.code === "BE201") return ["Computer Science and Engineering"];
+    return (c.tracks || []).map((t) => t.name);
+  }
+
+  /* ---------------- Requirement evaluation ---------------- */
+  function makeHas(cat, done) {
+    const cache = {};
+    return (code) => {
+      if (code in cache) return cache[code];
+      return (cache[code] = cat.equivOf(code).some((e) => done.has(e)) || done.has(code));
+    };
+  }
+
+  function needsFor(data, cat, profile) {
+    const C = (code) => cat.courses[code] || cat.courses[cat.equivOf(code).find((e) => cat.courses[e])] || null;
+    const name = (code) => (C(code) ? C(code).title : code);
+    const N = [];
+    const all = (group, codes, why) => codes.forEach((code) => N.push({ group, kind: "any", label: name(code), any: [code], why }));
+    const anyOf = (group, label, codes, why) => N.push({ group, kind: "any", label, any: codes, why });
+    // Basic science
+    all("Math", ["BS102a", "BS101"], "Basic Science — Math (mandatory)");
+    anyOf("Math", "One of: Engineering Math II / Linear Algebra / Prob & Stats with R", ["BS201b", "BS203a", "BS202a"], "Basic Science — Math (choose 1)");
+    all("Physics", ["BS103a"], "Basic Science — Physics (mandatory)");
+    anyOf("Physics", "General Physics Lab I or II", ["BS104a", "BS106a"], "Basic Science — Physics lab");
+    all("Chemistry", ["BS118", "BS113"], "Basic Science — Chemistry (mandatory)");
+    anyOf("Life Science", "General Biology I or Introduction to Biology", ["BS116", "BS114"], "Basic Science — Life Science");
+    all("Life Science", ["BS115"], "Basic Science — Life Science lab");
+    // Basic engineering
+    all("Basic Engineering", profile.cohort <= 2024 ? ["BE101a", "BE202", "BE201"] : ["BE101a", "BE202"], "Basic Engineering — CS (mandatory)");
+    N.push({ group: "Basic Engineering", kind: "sets", label: "Engineering elective: Creative Mech. Design / Intro Chem. Eng. / Circuit Theory (Lecture+Lab)",
+      sets: [["BE203"], ["BE204"], ["BE205", "BE206"]], why: "Basic Engineering — elective (choose 1)" });
+    // HSS & English
+    anyOf("Humanities", "Academic Writing or Scientific Writing", ["HSS109a", "HSS301a"], "HSS — writing (mandatory)");
+    if (profile.cohort >= 2025) all("Humanities", ["HSS118", "HSS119", "HSS120"], "HSS — required for 2025+ entrants");
+    all("English", ["GC101", "GC102"], "Global Communication — English (mandatory)");
+    // Track requirements
+    const trackNeeds = (tname, mode) => {
+      const t = data.tracks[tname]; if (!t) return;
+      const g = `Track: ${t.short}${mode === "minor" ? " (minor)" : ""}`;
+      const spec = mode === "minor" ? t.minor : t.major;
+      (spec.all || []).forEach((code) => N.push({ group: g, kind: "any", label: name(code), any: [code], why: `${t.short} ${mode} required`, track: tname, core: true }));
+      if (spec.oneOf) N.push({ group: g, kind: "any", label: spec.oneOf.map(name).join(" or "), any: spec.oneOf, why: `${t.short} ${mode} lab (choose 1)`, track: tname, core: true });
+      if (spec.nOf) N.push({ group: g, kind: "nOf", n: spec.nOf, of: spec.of, label: `${spec.nOf} of: ${spec.of.map(name).join(", ")}`, why: `${t.short} minor required`, track: tname, core: true });
+      (t.basic || []).forEach((b) => N.push({ group: g, kind: "any", label: b.label, any: b.any, why: b.label, track: tname }));
+    };
+    if (profile.track) trackNeeds(profile.track, "major");
+    if (profile.track2 && profile.track2Mode !== "none" && profile.track2 !== profile.track) trackNeeds(profile.track2, profile.track2Mode);
+    return N;
+  }
+
+  function creditTotals(cat, profile, done, extra) {
+    const t = { bsci: 0, beng: 0, beng_el: 0, hss: 0, eng: 0, track: 0, conv: 0, ugrp: 0, urp: 0, thesis: 0, intern: 0, startup: 0, basic: 0, advanced: 0, total: 0, t1: 0, t2: 0, shared: 0 };
+    const seen = new Set();
+    for (const code of done) {
+      const c = cat.courses[code] || cat.courses[cat.equivOf(code).find((e) => cat.courses[e])];
+      if (!c) continue;
+      const key = cat.equivOf(c.code).slice().sort()[0];
+      if (seen.has(key)) continue; seen.add(key);
+      const b = bucketOf(c, profile);
+      if (t[b] !== undefined) t[b] += c.credits;
+      const adv = b === "track" || c.category === "Advanced";
+      if (adv) t.advanced += c.credits; else t.basic += c.credits;
+      if (b === "track") {
+        const tr = tracksOf(c, profile);
+        const in1 = tr.includes(profile.track), in2 = profile.track2 && tr.includes(profile.track2);
+        if (in1) t.t1 += c.credits;
+        if (in2 && in1) t.shared += c.credits; else if (in2) t.t2 += c.credits;
+      }
+    }
+    for (const k of ["ugrp", "urp", "thesis", "intern", "startup"]) { t[k] += +extra[k] || 0; t.advanced += +extra[k] || 0; }
+    t.basic += +extra.basicOther || 0; t.advanced += +extra.advOther || 0;
+    t.t2 += Math.min(6, t.shared);
+    t.urp = Math.min(t.urp, 4); t.thesis = Math.min(t.thesis, 2); t.startup = Math.min(t.startup, 6);
+    t.total = t.basic + t.advanced;
+    return t;
+  }
+
+  function creditNeeds(profile) {
+    const L = [
+      { id: "bsci", group: "Math", label: "Basic Science (Math + Phys/Chem/Bio)", need: 27 },
+      { id: "beng", group: "Basic Engineering", label: "Basic Engineering — CS", need: profile.cohort <= 2024 ? 9 : 6 },
+      { id: "beng_el", group: "Basic Engineering", label: "Basic Engineering — elective", need: 3 },
+      { id: "hss", group: "Humanities", label: "Humanities & Social Sciences", need: profile.cohort <= 2024 ? 15 : 18 },
+      { id: "eng", group: "English", label: "English", need: 4 },
+      { id: "basic", group: "Totals", label: "Basic total", need: 58 },
+    ];
+    if (profile.track) L.push({ id: "t1", group: "Track", label: `Track: ${profile.track}`, need: 27 });
+    if (profile.track2 && profile.track2Mode !== "none" && profile.track2 !== profile.track)
+      L.push({ id: "t2", group: "Track", label: `${profile.track2Mode === "minor" ? "Minor" : "2nd major"}: ${profile.track2} (≤6 shared cr.)`, need: profile.track2Mode === "minor" ? 18 : 27 });
+    L.push({ id: "conv", group: "Advanced", label: "Non-Track / Convergence", need: 6 });
+    L.push({ id: "ugrp", group: "Advanced", label: "Research — UGRP", need: 6 });
+    L.push({ id: "intern", group: "Advanced", label: "Field training — Internship", need: 1 });
+    L.push({ id: "advanced", group: "Totals", label: "Advanced total", need: 72 });
+    L.push({ id: "total", group: "Totals", label: "Graduation total", need: 130 });
+    return L;
+  }
+
+  function needMet(n, has) {
+    if (n.kind === "any") return n.any.some(has);
+    if (n.kind === "sets") return n.sets.some((s) => s.every(has));
+    if (n.kind === "nOf") return n.of.filter(has).length >= n.n;
+    return false;
+  }
+
+  function evaluate(data, cat, profile, done, extra) {
+    const has = makeHas(cat, done);
+    const needs = needsFor(data, cat, profile).map((n) => ({ ...n, met: needMet(n, has) }));
+    const totals = creditTotals(cat, profile, done, extra);
+    const credits = creditNeeds(profile).map((c) => ({ ...c, have: totals[c.id], met: totals[c.id] >= c.need }));
+    const graduated = needs.every((n) => n.met) && credits.every((c) => c.met);
+    return { needs, credits, totals, graduated };
+  }
+
+  /* ---------------- Offering prediction ---------------- */
+  function seasonOfGuide(g) { return g ? (g.endsWith("-1") ? "spring" : g.endsWith("-2") ? "fall" : null) : null; }
+
+  function predictOffering(cat, code, target) {
+    const c = cat.courses[code];
+    if (!c) return { prob: 0, status: "unknown" };
+    if (c.pseudo) return { prob: target.season === "spring" || target.season === "fall" ? 1 : 0, status: "manual", sections: [] };
+    const loadedTarget = cat.semesters.find((s) => s.id === target.id);
+    if (loadedTarget) {
+      const secs = c.offerings[target.id];
+      return secs ? { prob: 1, status: "confirmed", sections: secs, basis: target.id } : { prob: 0, status: "not offered", sections: [] };
+    }
+    const same = cat.semesters.filter((s) => s.season === target.season && s.key < target.key);
+    const hits = same.filter((s) => c.offerings[s.id]);
+    if (same.length) {
+      if (hits.length) {
+        const last = hits[hits.length - 1];
+        const prob = hits.length / same.length;
+        return { prob, status: prob >= 0.75 ? "likely" : "possible", sections: c.offerings[last.id], basis: last.id, history: `${hits.length}/${same.length} ${SEASON_LABEL[target.season]} terms` };
+      }
+      const other = Object.keys(c.offerings).length > 0;
+      const gs = seasonOfGuide(c.guide);
+      if (!other && gs === target.season) return { prob: 0.35, status: "possible", sections: [], history: "never offered in loaded terms; curriculum places it here" };
+      return { prob: other ? 0.1 : 0.05, status: "unlikely", sections: [], history: other ? `only seen in other seasons` : "not in loaded tables" };
+    }
+    const gs = seasonOfGuide(c.guide);
+    return gs === target.season ? { prob: 0.5, status: "possible", sections: [], history: "no data for this season; curriculum guide" } : { prob: 0.1, status: "unlikely", sections: [] };
+  }
+
+  /* group a course's sections into a timetable signature */
+  function sectionSig(sec) { return sec.slots.map((s) => `${s.day} ${s.start}-${s.end} @${s.room}`).join(", "); }
+
+  function regularity(cat, code) {
+    const c = cat.courses[code]; if (!c) return null;
+    const terms = Object.keys(c.offerings);
+    const rooms = {}; const times = {};
+    terms.forEach((t) => c.offerings[t].forEach((sec) => sec.slots.forEach((s) => {
+      rooms[s.room] = (rooms[s.room] || new Set()).add(t);
+      const k = `${s.day} ${s.start}`; times[k] = (times[k] || new Set()).add(t);
+    })));
+    const topRoom = Object.entries(rooms).sort((a, b) => b[1].size - a[1].size)[0];
+    const topTime = Object.entries(times).sort((a, b) => b[1].size - a[1].size)[0];
+    return { terms: terms.length, room: topRoom ? topRoom[0] : null, roomTerms: topRoom ? topRoom[1].size : 0, time: topTime ? topTime[0] : null, timeTerms: topTime ? topTime[1].size : 0 };
+  }
+
+  /* ---------------- Recommendation ---------------- */
+  function prereqOk(c, has) { return (c.prereq || []).every((g) => g.some(has)); }
+  function missingPrereqs(c, has) { return (c.prereq || []).filter((g) => !g.some(has)); }
+
+  function slotsConflict(a, b) {
+    for (const x of a) for (const y of b) if (x.day === y.day && toMin(x.start) < toMin(y.end) && toMin(y.start) < toMin(x.end)) return true;
+    return false;
+  }
+
+  function nextTerms(fromYear, fromSeason, n, regularOnly) {
+    const seasons = regularOnly ? ["spring", "fall"] : ["spring", "summer", "fall", "winter"];
+    let i = seasons.indexOf(fromSeason), y = fromYear; const out = [];
+    if (i < 0) i = 0;
+    for (let k = 0; k < n; k++) { i++; if (i >= seasons.length) { i = 0; y++; } out.push({ year: y, season: seasons[i], id: semId(y, seasons[i]), key: semKey(y, seasons[i]), label: semLabel(y, seasons[i]) }); }
+    return out;
+  }
+
+  /* Plan one term. done: Set of completed codes. Returns {picks, eligible, blocked}. */
+  function planTerm(data, cat, profile, done, extra, target, opts) {
+    opts = opts || {};
+    const cap = opts.maxCredits || profile.maxCredits || 18;
+    const grade = opts.grade || Math.floor((profile.semestersDone || 0) / 2) + 1;
+    const has = makeHas(cat, done);
+    const ev = evaluate(data, cat, profile, done, extra);
+    const unmet = ev.needs.filter((n) => !n.met);
+    const cred = Object.fromEntries(ev.credits.map((c) => [c.id, c.need - c.have]));
+    const myTracks = [profile.track, profile.track2Mode !== "none" ? profile.track2 : null].filter(Boolean);
+
+    // which codes are required (for unlock scoring)
+    const requiredCodes = new Set();
+    unmet.forEach((n) => (n.any || n.of || (n.sets || []).flat()).forEach((c) => requiredCodes.add(c)));
+    const unlockCount = (code) => {
+      const eq = new Set(cat.equivOf(code));
+      let n = 0;
+      requiredCodes.forEach((rc) => { const r = cat.courses[rc]; if (r && (r.prereq || []).some((g) => g.some((x) => eq.has(x) || cat.equivOf(x).some((e) => eq.has(e))))) n++; });
+      return n;
+    };
+
+    const cands = [];
+    const blocked = [];
+    for (const code of Object.keys(cat.courses)) {
+      const c = cat.courses[code];
+      if (has(code)) continue;
+      if (c.pseudo && grade < 3) continue;
+      if (code === "UGRP1" && (+extra.ugrp || 0) >= 6) continue;
+      if (code === "UGRP2" && (+extra.ugrp || 0) >= 6) continue;
+      const b = bucketOf(c, profile);
+      if (["intern", "urp", "thesis"].includes(b)) continue; // planned manually
+      // equivalence duplicates: skip non-latest alias of a class if another alias exists in catalog & is offered
+      const pred = predictOffering(cat, code, target);
+      if (pred.prob <= 0.05) continue;
+      const reasons = [];
+      let score = 0;
+      const needsHit = unmet.filter((n) => (n.any && n.any.some((x) => cat.equivOf(x).includes(code))) || (n.of && n.of.some((x) => cat.equivOf(x).includes(code))) || (n.sets && n.sets.some((s) => s.some((x) => cat.equivOf(x).includes(code)))));
+      needsHit.forEach((n) => {
+        const choose = (n.any && n.any.length > 1) || n.sets || n.kind === "nOf";
+        score += choose ? 55 : 100; reasons.push(n.why);
+      });
+      const tr = tracksOf(c, profile);
+      if (b === "track") {
+        const inMine = myTracks.filter((t) => tr.includes(t));
+        if (inMine.length) {
+          const short1 = cred.t1 > 0 && tr.includes(profile.track);
+          const short2 = cred.t2 > 0 && tr.includes(profile.track2);
+          if (short1 || short2) { score += 22 + (c.tracks || []).filter((t) => t.primary && inMine.includes(t.name)).length * 6; if (!needsHit.length) reasons.push(`Track elective (${inMine.map((t) => data.tracks[t] ? data.tracks[t].short : t).join(", ")})`); }
+        } else score -= 40;
+      }
+      if (b === "hss" && cred.hss > 0) { score += 14; if (!needsHit.length) reasons.push("HSS elective credits"); }
+      if (b === "conv" && cred.conv > 0) { score += 14; if (!needsHit.length) reasons.push("Non-Track/Convergence credits"); }
+      if (b === "bsci" && cred.bsci > 0 && !needsHit.length) { score += 12; reasons.push("Basic Science credits"); }
+      if (b === "ugrp" && cred.ugrp > 0) { score += 70; reasons.push("UGRP research (6 cr required)"); }
+      if (b === "eng" && !needsHit.length) score -= 30;
+      if ((b === "beng" || b === "beng_el") && !needsHit.length) score -= 20;
+      const u = unlockCount(code);
+      if (u) { score += 18 * u; reasons.push(`Unlocks ${u} required course${u > 1 ? "s" : ""}`); }
+      if (c.guide) {
+        const gy = parseInt(c.guide, 10);
+        if (gy <= grade) score += 8; else if (gy === grade + 1) score -= 8; else score -= 30;
+      } else if (c.level > grade + 1) score -= 25;
+      if (!prereqOk(c, has)) { if (score > 20) blocked.push({ code, c, missing: missingPrereqs(c, has), score }); continue; }
+      score *= pred.prob;
+      if (score <= 5) continue;
+      cands.push({ code, c, score, reasons: [...new Set(reasons)], pred, bucket: b });
+    }
+    cands.sort((a, b) => b.score - a.score || a.code.localeCompare(b.code));
+
+    // greedy pick with section/time-conflict handling and requirement de-duplication
+    const picks = []; let credits = 0; const pickedSlots = [];
+    const satisfied = new Set();
+    const pickedSet = new Set();
+    const hasOrPicked = (x) => has(x) || cat.equivOf(x).some((e) => pickedSet.has(e));
+    let hssAdded = 0, convAdded = 0, bsciAdded = 0, trackAdded = 0;
+    for (const cd of cands) {
+      if (credits + cd.c.credits > cap) continue;
+      // skip if every need it serves is already satisfied by an earlier pick
+      const serves = unmet.filter((n) => cd.reasons.includes(n.why));
+      if (serves.length && serves.every((n) => needMet(n, hasOrPicked))) {
+        // still allow if it also fills a credit gap
+        if (!(cd.bucket === "track" && cred.t1 - trackAdded > 0)) continue;
+      }
+      if (cd.bucket === "hss" && !serves.length && hssAdded >= Math.max(0, cred.hss)) continue;
+      if (cd.bucket === "hss" && !serves.length && hssAdded >= 6) continue;
+      if (cd.bucket === "conv" && !serves.length && convAdded >= Math.max(0, cred.conv)) continue;
+      if (cd.bucket === "bsci" && !serves.length && bsciAdded >= Math.max(0, cred.bsci)) continue;
+      if (cd.bucket === "track" && !serves.length && trackAdded >= Math.max(0, Math.max(cred.t1 || 0, cred.t2 || 0))) continue;
+      // choose a section without conflicts
+      let section = null;
+      const secs = cd.pred.sections || [];
+      if (secs.length) {
+        section = secs.find((s) => !slotsConflict(s.slots, pickedSlots)) || null;
+        if (!section) continue;
+        pickedSlots.push(...section.slots);
+      }
+      picks.push({ ...cd, section });
+      pickedSet.add(cd.code);
+      credits += cd.c.credits;
+      if (cd.bucket === "hss") hssAdded += cd.c.credits;
+      if (cd.bucket === "conv") convAdded += cd.c.credits;
+      if (cd.bucket === "bsci") bsciAdded += cd.c.credits;
+      if (cd.bucket === "track") trackAdded += cd.c.credits;
+      serves.forEach((n) => satisfied.add(n.why));
+    }
+    blocked.sort((a, b) => b.score - a.score);
+    return { picks, credits, eligible: cands, blocked, evaluation: ev, grade };
+  }
+
+  function roadmap(data, cat, profile, done, extra, start, maxTerms) {
+    const terms = [start, ...nextTerms(start.year, start.season, (maxTerms || 10) - 1, true)];
+    const cur = new Set(done); const ex = { ...extra };
+    const out = [];
+    let sem = profile.semestersDone || 0;
+    for (const t of terms) {
+      const ev = evaluate(data, cat, profile, cur, ex);
+      if (ev.graduated) break;
+      const grade = Math.floor(sem / 2) + 1;
+      const r = planTerm(data, cat, profile, cur, ex, t, { grade, maxCredits: profile.maxCredits });
+      out.push({ term: t, grade, picks: r.picks, credits: r.credits });
+      r.picks.forEach((p) => { cur.add(p.code); if (p.bucket === "ugrp") ex.ugrp = (+ex.ugrp || 0); });
+      sem++;
+      if (!r.picks.length) break;
+    }
+    const final = evaluate(data, cat, profile, cur, ex);
+    return { terms: out, final };
+  }
+
+  const api = { parseSheetRows, buildCatalog, evaluate, planTerm, roadmap, predictOffering, regularity, nextTerms, sectionSig,
+    slotsConflict, bucketOf, makeHas, missingPrereqs, normalizeSemester, semId, semKey, semLabel, SEASON_LABEL, DAYS, toMin };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Planner = api;
+})(typeof window !== "undefined" ? window : globalThis);
