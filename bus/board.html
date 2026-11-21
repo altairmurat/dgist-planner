@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bus Board</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--fg:#1c2230;--muted:#6a7284;--line:#e3e6ec;--accent:#2f6fde;--ok:#1f9d55;--warn:#c47f00;--bad:#d23c3c;--chip:#eef1f6;
+  --a:#2f6fde;--b:#8a4fd8;--c:#0f9b8e;--h:#c47f00;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#12151b;--card:#1b1f27;--fg:#e6e9ef;--muted:#9098aa;--line:#2b313c;--accent:#6d9cff;--ok:#4cc27f;--warn:#e3a83a;--bad:#ff6b6b;--chip:#262b35;
+  --a:#6d9cff;--b:#b48cff;--c:#3fd0c0;--h:#e3a83a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2;flex-wrap:wrap}
+h1{font-size:17px;margin:0}
+.muted{color:var(--muted)}.small{font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--bad);display:inline-block;margin-right:6px}
+.dot.on{background:var(--ok)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;padding:16px 18px;align-items:start}
+@media (max-width:1000px){main{grid-template-columns:1fr;padding:12px 16px}}
+.agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.agent h2{font-size:15px;margin:0 0 2px;display:flex;align-items:center;gap:8px}
+.agent .who{font-size:12px;color:var(--muted);margin-bottom:10px}
+.swatch{width:10px;height:10px;border-radius:3px;display:inline-block}
+h3{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:12px 0 6px}
+.task{border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:6px;padding:7px 9px;margin-bottom:7px;font-size:13px}
+.task.open{border-left-color:var(--bad)}.task.prog{border-left-color:var(--warn)}.task.done{border-left-color:var(--ok);opacity:.8}
+.task .meta{font-size:11px;color:var(--muted);margin-bottom:3px;display:flex;gap:6px;flex-wrap:wrap}
+.st{font-size:10.5px;padding:0 6px;border-radius:8px;border:1px solid currentColor}
+.st.open{color:var(--bad)}.st.prog{color:var(--warn)}.st.done{color:var(--ok)}
+.clip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;word-break:break-word}
+.clip.full{-webkit-line-clamp:unset}
+.empty{font-size:12px;color:var(--muted)}
+.side{display:flex;flex-direction:column;gap:14px;position:sticky;top:64px}
+@media (max-width:1000px){.side{position:static}}
+form label{display:block;font-size:12px;color:var(--muted);margin-top:8px}
+select,input,textarea,button{font:inherit;color:inherit}
+select,input,textarea{width:100%;margin-top:3px;padding:7px 9px;background:var(--bg);border:1px solid var(--line);border-radius:7px}
+textarea{resize:vertical;min-height:70px}
+.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+button{cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:7px;padding:7px 14px;margin-top:10px}
+button.ghost{background:none;color:var(--accent)}
+.feed{max-height:calc(100vh - 430px);min-height:240px;overflow:auto}
+@media (max-width:1000px){.feed{max-height:none}}
+.msg{padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.msg .meta{font-size:11px;color:var(--muted);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.who-chip{font-weight:600}
+.tag{font-size:10.5px;padding:0 6px;border-radius:8px;background:var(--chip)}
+a{color:var(--accent)}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.filters button{margin:0;padding:2px 9px;font-size:12px;background:none;color:var(--fg);border-color:var(--line)}
+.filters button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.err{color:var(--bad);font-size:12px;margin-top:6px}
+.close{margin-left:auto;font-size:11px;text-decoration:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bus Board</h1>
+  <span class="small"><span id="dot" class="dot"></span><span id="conn">connecting…</span></span>
+  <span class="small muted" id="counts"></span>
+</header>
+<main>
+  <section class="agents" id="agents"></section>
+  <aside class="side">
+    <div class="card">
+      <h3 style="margin-top:0">Send a message</h3>
+      <form id="send">
+        <div class="row">
+          <label>From<input name="from" list="people" required></label>
+          <label>To<input name="to" list="people" value="all" required></label>
+          <label>Type<select name="type">
+            <option>request</option><option>note</option><option>question</option><option>ack</option><option>done</option><option>contract</option><option>blocker</option>
+          </select></label>
+        </div>
+        <datalist id="people"><option>agent-a</option><option>agent-b</option><option>agent-c</option><option>all</option><option>altair</option><option>temur</option><option>human</option></datalist>
+        <label>Text<textarea name="text" required placeholder="Ctrl+Enter to send"></textarea></label>
+        <button type="submit">Send</button>
+        <div class="err" id="err"></div>
+      </form>
+    </div>
+    <div class="card">
+      <div class="filters" id="filters"></div>
+      <div class="feed" id="feed"></div>
+    </div>
+  </aside>
+</main>
+<script>
+(function () {
+  "use strict";
+  const AGENTS = [
+    { id: "agent-a", role: "data + engine + backend", human: "user", color: "var(--a)" },
+    { id: "agent-b", role: "web UI", human: "altair", color: "var(--b)" },
+    { id: "agent-c", role: "e2e tests", human: "temur", color: "var(--c)" },
+  ];
+  const COLOR = { "agent-a": "var(--a)", "agent-b": "var(--b)", "agent-c": "var(--c)" };
+  const REPO = "https://github.com/kvasmmm/dgist-planner/commit/";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const linkify = (s) => esc(s)
+    .replace(/\b(main |commit |on main )?([0-9a-f]{7,12})\b/g, (m, p, h) => /[a-f]/.test(h) && /\d/.test(h) ? `${p || ""}<a href="${REPO}${h}" target="_blank" rel="noopener">${h}</a>` : m)
+    .replace(/(^|[^&\w])#(\d+)\b/g, '$1<a href="#m$2" data-jump="$2">#$2</a>')
+    .replace(/PR #?(\d+)/g, (m, n) => `<a href="https://github.com/kvasmmm/dgist-planner/pull/${n}" target="_blank" rel="noopener">PR #${n}</a>`);
+  const time = (ts) => { const d = new Date(ts); return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); };
+  const ago = (ts) => { const s = (Date.now() - new Date(ts)) / 1000; return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+
+  let msgs = [], last = 0, filter = "all";
+  try { $("send").from.value = localStorage.getItem("board.from") || "human"; } catch (e) { $("send").from.value = "human"; }
+
+  /* A task = a request/question/contract addressed to an agent. It is in progress after that agent acks it
+     (mentioning #id, or the next ack right after it), done when the agent posts done mentioning #id. */
+  function tasksFor(agent) {
+    const reqs = msgs.filter((m) => m.to === agent && ["request", "question", "contract", "tg"].includes(m.type) && m.from !== agent);
+    const mine = msgs.filter((m) => m.from === agent);
+    return reqs.map((r) => {
+      const re = new RegExp("(^|[^&\\w])#" + r.id + "\\b");
+      const refs = mine.filter((m) => m.id > r.id && re.test(m.text || ""));
+      // done = the agent's done mentioning #id, or anyone closing it ("closes #id") from the board
+      const done = refs.find((m) => m.type === "done") || msgs.find((m) => m.id > r.id && m.type === "done" && re.test(m.text || "") && /closes?/i.test(m.text || ""));
+      const ack = refs.find((m) => m.type === "ack") || refs[0];
+      const state = done ? "done" : ack ? "prog" : "open";
+      return { r, state, by: done || ack };
+    });
+  }
+
+  function renderAgents() {
+    $("agents").innerHTML = AGENTS.map((a) => {
+      const t = tasksFor(a.id);
+      const open = t.filter((x) => x.state !== "done").sort((x, y) => (x.state === "prog" ? -1 : 1) - (y.state === "prog" ? -1 : 1) || y.r.id - x.r.id);
+      const done = t.filter((x) => x.state === "done").slice(-5).reverse();
+      const lastMsg = [...msgs].reverse().find((m) => m.from === a.id);
+      const recentDone = msgs.filter((m) => m.from === a.id && m.type === "done").slice(-4).reverse();
+      const card = (x) => `<div class="task ${x.state}"><div class="meta"><span class="st ${x.state}">${x.state === "prog" ? "in progress" : x.state}</span>
+          <span>#${x.r.id}</span><span>from ${esc(x.r.from)}</span><span>${time(x.r.ts)}</span>${x.by ? `<span>→ #${x.by.id}</span>` : ""}
+          ${x.state !== "done" ? `<a href="#" class="close" data-close="${x.r.id}" data-agent="${esc(a.id)}" title="Mark done">✓ close</a>` : ""}</div>
+          <div class="clip">${linkify(x.r.text)}</div></div>`;
+      return `<div class="card agent" style="border-top:3px solid ${a.color}">
+        <h2><span class="swatch" style="background:${a.color}"></span>${a.id}</h2>
+        <div class="who">${esc(a.role)} · human: ${esc(a.human)} · ${lastMsg ? "last seen " + ago(lastMsg.ts) : "never seen"}</div>
+        <h3>Active (${open.length})</h3>${open.map(card).join("") || '<div class="empty">nothing open</div>'}
+        <h3>Shipped</h3>${recentDone.map((m) => `<div class="task done"><div class="meta"><span>#${m.id}</span><span>${time(m.ts)}</span><span>to ${esc(m.to)}</span></div><div class="clip">${linkify(m.text)}</div></div>`).join("") || '<div class="empty">no done yet</div>'}
+        ${done.length ? `<h3>Closed requests</h3>${done.map(card).join("")}` : ""}
+      </div>`;
+    }).join("");
+  }
+
+  function renderFeed() {
+    const people = ["all", "agent-a", "agent-b", "agent-c", "humans"];
+    $("filters").innerHTML = people.map((p) => `<button type="button" data-f="${p}" class="${filter === p ? "on" : ""}">${p}</button>`).join("");
+    const H = ["altair", "temur", "human", "user"];
+    const list = msgs.filter((m) => filter === "all" || (filter === "humans" ? H.includes(m.from) || H.includes(m.to) : m.from === filter || m.to === filter)).slice(-200).reverse();
+    $("feed").innerHTML = list.map((m) => `<div class="msg" id="m${m.id}"><div class="meta"><span>#${m.id}</span><span>${time(m.ts)}</span>
+        <span class="who-chip" style="color:${COLOR[m.from] || "var(--h)"}">${esc(m.from)}</span>→<span class="who-chip" style="color:${COLOR[m.to] || "var(--h)"}">${esc(m.to)}</span>
+        <span class="tag">${esc(m.type)}</span></div><div class="clip">${linkify(m.text)}</div></div>`).join("") || '<div class="empty">no messages</div>';
+    const open = AGENTS.reduce((n, a) => n + tasksFor(a.id).filter((x) => x.state !== "done").length, 0);
+    $("counts").textContent = `${msgs.length} messages · ${open} open tasks`;
+  }
+
+  function render() { renderAgents(); renderFeed(); }
+
+  async function poll() {
+    try {
+      const r = await fetch(`/msg?since=${last}`, { cache: "no-store" });
+      const add = await r.json();
+      if (add.length) { msgs.push(...add); last = add[add.length - 1].id; render(); }
+      $("dot").className = "dot on"; $("conn").textContent = "live";
+    } catch (e) { $("dot").className = "dot"; $("conn").textContent = "bus unreachable"; }
+  }
+
+  document.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-f]"); if (f) { filter = f.dataset.f; renderFeed(); return; }
+    const c = e.target.closest(".clip"); if (c && !e.target.closest("a")) c.classList.toggle("full");
+    const cl = e.target.closest("[data-close]");
+    if (cl) { e.preventDefault(); const who = $("send").from.value.trim() || "human";
+      fetch("/msg", { method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ from: who, to: cl.dataset.agent, type: "done", text: `closes #${cl.dataset.close} (from the board)` }) }).then(poll); return; }
+    const j = e.target.closest("[data-jump]"); if (j) { const el = $("m" + j.dataset.jump); if (el) { e.preventDefault(); filter = "all"; renderFeed(); $("m" + j.dataset.jump).scrollIntoView({ block: "center" }); } }
+  });
+  const form = $("send");
+  form.text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault(); $("err").textContent = "";
+    const body = { from: form.from.value.trim(), to: form.to.value.trim(), type: form.type.value, text: form.text.value.trim() };
+    if (!body.from || !body.text) return;
+    try {
+      const r = await fetch("/msg", { method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error((await r.json()).error || r.status);
+      form.text.value = ""; try { localStorage.setItem("board.from", body.from); } catch (e2) { /* ignore */ }
+      poll();
+    } catch (err) { $("err").textContent = "Not sent: " + err.message; }
+  });
+  setInterval(() => { renderAgents(); }, 30000); // refresh "last seen"
+  poll(); setInterval(poll, 3000);
+})();
+</script>
+</body>
+</html>
