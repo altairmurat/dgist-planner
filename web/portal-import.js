@@ -1,0 +1,209 @@
+/* Import completed courses from the DGIST portal through the local backend (scripts/portal_server.py).
+   Credentials are encrypted in the browser (AES-256-GCM, key wrapped with the server's RSA-OAEP key)
+   and never stored. Public API: PortalImport.open(); any element with [data-portal-import] opens it.
+   On success it updates the planner state in localStorage (dgistPlanner.v1) and reloads the page,
+   after dispatching document "planner:portal-import" with {result}. */
+(function () {
+  "use strict";
+  const STORE = "dgistPlanner.v1";
+  const API = "/api/portal";
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* ---------- crypto ---------- */
+  const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  let keyInfo = null;
+  async function serverKey() {
+    if (keyInfo) return keyInfo;
+    const r = await fetch(`${API}/key`, { cache: "no-store" });
+    if (!r.ok) throw new Error("backend-missing");
+    const k = await r.json();
+    const der = Uint8Array.from(atob(k.pem.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
+    const pub = await crypto.subtle.importKey("spki", der, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+    return (keyInfo = { kid: k.kid, pub });
+  }
+  async function seal(obj) {
+    const k = await serverKey();
+    const nonce = b64(crypto.getRandomValues(new Uint8Array(18)));
+    const plain = new TextEncoder().encode(JSON.stringify({ ...obj, ts: Date.now(), nonce }));
+    const aesRaw = crypto.getRandomValues(new Uint8Array(32));
+    const aes = await crypto.subtle.importKey("raw", aesRaw, "AES-GCM", false, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(k.kid) }, aes, plain);
+    const wrapped = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, k.pub, aesRaw);
+    plain.fill(0); aesRaw.fill(0);
+    return { kid: k.kid, enc: { k: b64(wrapped), iv: b64(iv), ct: b64(ct) } };
+  }
+  async function post(path, body) {
+    const r = await fetch(`${API}/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", credentials: "omit" });
+    let j = {};
+    try { j = await r.json(); } catch (e) { /* non-JSON */ }
+    if (r.status === 409) keyInfo = null;
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    return j;
+  }
+
+  /* ---------- UI ---------- */
+  const CSS = `
+  .pi-back{position:fixed;inset:0;background:rgba(10,12,18,.55);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px}
+  .pi-card{background:var(--card,#fff);color:var(--fg,#1d2330);border:1px solid var(--line,#e2e5eb);border-radius:14px;width:min(440px,100%);max-height:92vh;overflow:auto;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:15px}
+  .pi-card h2{margin:0 0 4px;font-size:19px}
+  .pi-card p{margin:6px 0;color:var(--muted,#6b7385);font-size:13.5px;line-height:1.45}
+  .pi-card label{display:block;margin:12px 0 0;font-size:13px;color:var(--muted,#6b7385)}
+  .pi-card input,.pi-card select{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:9px 11px;font:inherit;color:inherit;background:var(--bg,#f6f7f9);border:1px solid var(--line,#e2e5eb);border-radius:8px}
+  .pi-card input:focus{outline:2px solid var(--accent,#2f6fde);outline-offset:-1px}
+  .pi-seg{display:flex;gap:6px;margin-top:6px}.pi-seg button{flex:1}
+  .pi-card button{font:inherit;cursor:pointer;border-radius:8px;padding:9px 14px;border:1px solid var(--line,#e2e5eb);background:var(--bg,#f6f7f9);color:inherit}
+  .pi-card button.on,.pi-card button.primary{background:var(--accent,#2f6fde);border-color:var(--accent,#2f6fde);color:#fff}
+  .pi-card button:disabled{opacity:.6;cursor:wait}
+  .pi-row{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+  .pi-err{color:var(--bad,#d23c3c);font-size:13.5px;margin-top:10px}
+  .pi-lock{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--muted,#6b7385);margin-top:14px;line-height:1.4}
+  .pi-code{font-size:26px!important;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums}
+  .pi-terms{margin:10px 0 0;padding:0;list-style:none;font-size:13.5px}.pi-terms li{padding:5px 0;border-top:1px solid var(--line,#e2e5eb)}
+  .pi-terms b{display:inline-block;min-width:96px}
+  .pi-pre{background:var(--bg,#f6f7f9);border:1px solid var(--line,#e2e5eb);border-radius:8px;padding:8px 10px;font:12.5px ui-monospace,monospace;word-break:break-all;margin-top:6px}
+  .pi-inline-btn{margin:0 0 8px}`;
+  function ensureCss() { if (!$("#pi-css")) { const s = document.createElement("style"); s.id = "pi-css"; s.textContent = CSS; document.head.appendChild(s); } }
+
+  let back = null;
+  function close() { if (back) { back.remove(); back = null; document.removeEventListener("keydown", onKey); } }
+  function onKey(e) { if (e.key === "Escape") close(); }
+  function shell(inner) {
+    ensureCss();
+    if (!back) {
+      back = document.createElement("div"); back.className = "pi-back";
+      back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
+      document.addEventListener("keydown", onKey);
+      document.body.appendChild(back);
+    }
+    back.innerHTML = `<div class="pi-card" role="dialog" aria-modal="true" aria-labelledby="pi-title">${inner}</div>`;
+    const f = back.querySelector("input:not([type=hidden])"); if (f) f.focus();
+    return back.firstElementChild;
+  }
+  const LOCK = `<div class="pi-lock"><span>🔒</span><span>Encrypted in your browser and sent only to this computer's planner server, which logs in to DGIST for you. Nothing is saved; the password is dropped right after login.</span></div>`;
+
+  function viewMissing() {
+    const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
+      <p>The import needs the local planner server. Start it from the repo folder, then open the page it prints:</p>
+      <div class="pi-pre">uv run --with 'httpx[http2]' --with brotli --with cryptography python3 scripts/portal_server.py</div>
+      <p>Then open <b>http://localhost:8001/web/</b>. You can always tick courses by hand in "My courses".</p>
+      <div class="pi-row"><button data-x>Close</button></div>`);
+    c.querySelector("[data-x]").onclick = close;
+  }
+  function viewInsecure() {
+    const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
+      <p>This page is not opened over <b>localhost</b> or <b>https</b>, so the browser can't encrypt your password. Open the planner at <b>http://localhost:8001/web/</b> on the computer running the server.</p>
+      <div class="pi-row"><button data-x>Close</button></div>`);
+    c.querySelector("[data-x]").onclick = close;
+  }
+
+  function viewLogin(err) {
+    let mode = "manual", via = "email";
+    const c = shell(`<h2 id="pi-title">Import from DGIST portal</h2>
+      <p>Fills in the courses you've passed, your enrollment year and semesters. Failed or withdrawn courses are skipped.</p>
+      <form autocomplete="off">
+        <label>Portal login ID<input name="user" placeholder="name.surname" autocomplete="username" required></label>
+        <label>Password<input name="pass" type="password" autocomplete="current-password" required></label>
+        <label>Send the 2-step code by</label>
+        <div class="pi-seg" data-via><button type="button" data-v="email" class="on">E-mail</button><button type="button" data-v="sms">SMS</button></div>
+        <label>Enter the code</label>
+        <div class="pi-seg" data-mode><button type="button" data-m="manual" class="on">I'll type it</button><button type="button" data-m="auto">Read it from Gmail</button></div>
+        <div data-gmail hidden>
+          <label>Gmail address<input name="gmailUser" type="email" placeholder="you@gmail.com" autocomplete="off"></label>
+          <label>Gmail app password<input name="gmailPass" type="password" placeholder="16 letters, from myaccount.google.com/apppasswords" autocomplete="off"></label>
+          <p>The code e-mail (or an SMS forwarded to Gmail) is read once and the app password is dropped.</p>
+        </div>
+        ${err ? `<div class="pi-err">${esc(err)}</div>` : ""}
+        ${LOCK}
+        <div class="pi-row"><button type="button" data-x>Cancel</button><button class="primary" type="submit">Continue</button></div>
+      </form>`);
+    const seg = (sel, attr, set) => c.querySelectorAll(`${sel} button`).forEach((b) => (b.onclick = () => {
+      c.querySelectorAll(`${sel} button`).forEach((x) => x.classList.toggle("on", x === b)); set(b.getAttribute(attr));
+    }));
+    seg("[data-via]", "data-v", (v) => (via = v));
+    seg("[data-mode]", "data-m", (m) => { mode = m; c.querySelector("[data-gmail]").hidden = m !== "auto"; });
+    c.querySelector("[data-x]").onclick = close;
+    const form = c.querySelector("form");
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const payload = { user: String(f.get("user") || "").trim(), pass: String(f.get("pass") || ""), via };
+      if (mode === "auto") { payload.gmailUser = String(f.get("gmailUser") || "").trim(); payload.gmailPass = String(f.get("gmailPass") || ""); }
+      form.reset();
+      viewWait(mode === "auto" ? "Logging in and waiting for the code in Gmail…" : `Logging in and asking DGIST to send a code by ${via === "sms" ? "SMS" : "e-mail"}…`);
+      try {
+        const res = await post("start", await seal(payload));
+        payload.pass = ""; payload.gmailPass = "";
+        if (res.done) viewResult(res.result); else viewCode(res.sid, res.via);
+      } catch (ex) { payload.pass = ""; payload.gmailPass = ""; viewLogin(ex.message); }
+    };
+  }
+  function viewWait(msg) { shell(`<h2 id="pi-title">Import from DGIST portal</h2><p>${esc(msg)}</p><p>This takes 5–20 seconds.</p>`); }
+
+  function viewCode(sid, via, err) {
+    const c = shell(`<h2 id="pi-title">Enter the code</h2>
+      <p>DGIST sent a 6-digit code by ${via === "sms" ? "SMS" : "e-mail"}. It expires in a few minutes.</p>
+      <form autocomplete="off"><input name="code" class="pi-code" inputmode="numeric" maxlength="6" pattern="\\d{6}" placeholder="••••••" autocomplete="one-time-code" required>
+      ${err ? `<div class="pi-err">${esc(err)}</div>` : ""}${LOCK}
+      <div class="pi-row"><button type="button" data-x>Cancel</button><button class="primary" type="submit">Import courses</button></div></form>`);
+    c.querySelector("[data-x]").onclick = close;
+    const form = c.querySelector("form");
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const code = String(new FormData(form).get("code") || "").replace(/\D/g, "");
+      viewWait("Checking the code and reading your courses…");
+      try { const res = await post("code", { sid, ...(await seal({ code })) }); viewResult(res.result); }
+      catch (ex) { if (/expired|start again/i.test(ex.message)) viewLogin(ex.message); else viewCode(sid, via, ex.message); }
+    };
+  }
+
+  function viewResult(r) {
+    const terms = (r.terms || []).map((t) => `<li><b>${esc(t.year)} ${esc(t.season)}</b> ${t.courses.map((c) => esc(c.code) + (c.grade ? ` <span style="opacity:.6">${esc(c.grade)}</span>` : "")).join(", ")}</li>`).join("");
+    const c = shell(`<h2 id="pi-title">Found ${r.done.length} passed course${r.done.length === 1 ? "" : "s"}</h2>
+      <p>${r.cohort ? `Enrolled ${esc(r.cohort)} (${r.intake === "fall" ? "fall intake" : "spring intake"}) · ` : ""}${r.semestersDone} semester${r.semestersDone === 1 ? "" : "s"} completed${r.failed && r.failed.length ? ` · not counted: ${r.failed.map(esc).join(", ")}` : ""}${r.inProgress && r.inProgress.length ? ` · in progress: ${r.inProgress.map(esc).join(", ")}` : ""}</p>
+      <ul class="pi-terms">${terms}</ul>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-merge style="width:auto;margin:0"> Keep courses I already entered</label>
+      <div class="pi-row"><button data-x>Cancel</button><button class="primary" data-apply>Use these courses</button></div>`);
+    c.querySelector("[data-x]").onclick = close;
+    c.querySelector("[data-apply]").onclick = () => apply(r, c.querySelector("[data-merge]").checked);
+  }
+
+  function apply(r, merge) {
+    let st = {};
+    try { st = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (e) { /* storage blocked */ }
+    const prev = merge ? String(st.doneText || "").split(/[\s,;]+/).filter(Boolean) : [];
+    const codes = [...new Set([...prev, ...r.done])];
+    st.doneText = codes.join(", ");
+    st.profile = { ...(st.profile || {}), semestersDone: r.semestersDone };
+    if (r.cohort) st.profile.cohort = r.cohort;
+    if (r.intake) st.profile.intake = r.intake;
+    st.added = []; st.removed = []; st.sections = {};
+    try { localStorage.setItem(STORE, JSON.stringify(st)); } catch (e) { /* ignore */ }
+    try { document.dispatchEvent(new CustomEvent("planner:portal-import", { detail: { result: r } })); } catch (e) { /* ignore */ }
+    close();
+    // app.js reads the saved state on load; drop URL overrides so they don't win over the import
+    location.replace(location.pathname + location.hash);
+  }
+
+  async function open() {
+    if (!window.isSecureContext || !window.crypto || !crypto.subtle) return viewInsecure();
+    try { await serverKey(); } catch (e) { return viewMissing(); }
+    viewLogin();
+  }
+
+  /* entry points: [data-portal-import] buttons, or a default button above the paste box */
+  document.addEventListener("click", (e) => { const t = e.target.closest && e.target.closest("[data-portal-import]"); if (t) { e.preventDefault(); open(); } });
+  function addDefaultButton() {
+    if (document.querySelector("[data-portal-import]")) return;
+    const box = document.getElementById("doneInput");
+    if (!box || !box.parentNode) return;
+    ensureCss();
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "small-btn pi-inline-btn"; b.setAttribute("data-portal-import", "");
+    b.textContent = "Import from DGIST portal";
+    box.parentNode.insertBefore(b, box);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addDefaultButton); else addDefaultButton();
+  window.PortalImport = { open };
+})();
