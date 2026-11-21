@@ -219,7 +219,8 @@
     try { document.dispatchEvent(new CustomEvent("planner:portal-import", { detail: { result: r } })); } catch (e) { /* ignore */ }
     close();
     // app.js reads the saved state on load; drop URL overrides so they don't win over the import
-    location.replace(location.pathname + location.hash);
+    // a URL that differs only by #hash is a same-document navigation (no reload), so reload explicitly then
+    if (location.search) location.replace(location.pathname + location.hash); else location.reload();
   }
 
   function viewRefresh(tok) {
