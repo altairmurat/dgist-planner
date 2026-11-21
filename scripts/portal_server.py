@@ -570,11 +570,11 @@ GEMINI_SCHEMA = {  # Gemini responseSchema (OpenAPI subset) mirroring ASSIST_SCH
 
 # newest first. Quotas are per model, so a 429 on one model falls through to the next like 404/500/503 do;
 # the lite models at the end have the largest free-tier quotas.
-GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview",
-                 "gemini-3.1-flash-lite", "gemini-flash-lite-latest"]
+GEMINI_MODELS = ["gemini-3.1-flash-lite", "gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-3-flash-preview",
+                 "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash"]  # lite first: 2-3 s and rarely overloaded (measured)
 GEMINI_FALLTHROUGH = (404, 429, 500, 503)
-GEMINI_TIMEOUT = 25      # seconds per model
-GEMINI_DEADLINE = 70     # seconds for the whole chain (the browser waits for us)
+GEMINI_TIMEOUT = 12      # seconds per model (healthy models answer in 2-8 s)
+GEMINI_DEADLINE = 40     # seconds for the whole chain (the browser waits for us)
 
 
 def _alog(event, **fields):
@@ -591,7 +591,7 @@ def _ask_gemini(key, system, msgs):
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA, "maxOutputTokens": 4000},
+        "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA, "maxOutputTokens": 2000},
     }
     start, seen, r, model = time.time(), [], None, None
     for model in models:

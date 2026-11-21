@@ -128,9 +128,10 @@ class FallThrough(AssistantBase):
         text = captured["body"]["contents"][-1]["parts"][0]["text"]
         self.assertIn('"completed_equivalents": ["CSE204"]', text)
 
-    def test_lite_models_are_in_the_chain(self):
-        self.assertIn("gemini-3.1-flash-lite", ps.GEMINI_MODELS)
-        self.assertEqual(ps.GEMINI_MODELS[-1], "gemini-flash-lite-latest")
+    def test_fast_lite_models_lead_the_chain(self):
+        # measured: lite models answer in 2-3 s and are rarely overloaded; big flash models are fallbacks
+        self.assertEqual(ps.GEMINI_MODELS[:2], ["gemini-3.1-flash-lite", "gemini-flash-lite-latest"])
+        self.assertLessEqual(ps.GEMINI_TIMEOUT * 3, ps.GEMINI_DEADLINE)
 
 
 class NoServerErrors(AssistantBase):
@@ -175,7 +176,7 @@ class NoServerErrors(AssistantBase):
         with mock.patch.object(ps, "_parse_answer", side_effect=KeyError("boom")):
             out, _ = self.ask(lambda m, n: ok({"reply": "x", "actions": []}))
         self.assertEqual(out.status, 503)
-        self.assertIn("assistant crash error=KeyError model=gemini-3.8-flash", self.log())
+        self.assertIn(f"assistant crash error=KeyError model={ps.GEMINI_MODELS[0]}", self.log())
 
 
 class Cache(AssistantBase):
