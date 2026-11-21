@@ -17,6 +17,12 @@ Security model
   X-Forwarded-For (only trusted when the TCP peer is localhost).
 - Only web/, engine/ and data/*.json are served; everything else (.git, scripts/, bus/ logs) is 404.
 - --cors ORIGIN (repeatable) lets a static copy of the page on another origin call /api/portal.
+
+AI assistant: POST /api/assistant {messages:[{role,content}], context:{profile, done, target, plan, tracks}}
+-> {reply, actions:[{type:"add"|"remove", code} | {type:"set", field, value}]}. Calls Claude (claude-opus-5-5)
+with the course catalog as a cached system prompt and a JSON-schema output; actions are validated against the
+catalog before they are returned. Needs ANTHROPIC_API_KEY (env, or ~/.anthropic.env); without it -> 503 and the
+UI uses its offline fallback. Limits: 20 requests / 10 min per IP, 20 messages x 2000 chars.
 """
 import argparse, base64, json, os, secrets, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -256,7 +262,7 @@ class Handler(SimpleHTTPRequestHandler):
         return None
 
     def do_POST(self):
-        routes = {"/api/portal/start": api_start, "/api/portal/code": api_code}
+        routes = {"/api/portal/start": api_start, "/api/portal/code": api_code, "/api/assistant": api_assistant}
         fn = routes.get(self.path)
         if not fn:
             return self._json(404, {"error": "not found"})
@@ -264,16 +270,182 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(403, {"error": "bad origin"})
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if n <= 0 or n > 8192:
+            if n <= 0 or n > (65536 if self.path == "/api/assistant" else 8192):
                 raise ApiError(413, "bad request size")
             body = json.loads(self.rfile.read(n))
-            if body.get("kid") != KEY_ID:
+            if self.path != "/api/assistant" and body.get("kid") != KEY_ID:
                 raise ApiError(409, "server key changed, reload the page")
             return self._json(200, fn(body, self.client_ip()))
         except ApiError as e:
             return self._json(e.status, {"error": str(e)})
         except Exception as e:
             return self._json(500, {"error": f"server error: {type(e).__name__}"})
+
+
+# ---------------------------------------------------------------- AI assistant
+ASSIST_MODEL = "claude-opus-5-5"
+ASSIST_RATE = (20, 600)
+assist_hits = {}
+_assist = {"client": None, "system": None, "codes": None, "tracks": None}
+
+
+def _anthropic_client():
+    if _assist["client"] is None:
+        import anthropic  # lazy: the portal import works without the SDK
+        key = os.environ.get("ANTHROPIC_API_KEY", "")
+        f = os.path.expanduser("~/.anthropic.env")
+        if not key and os.path.exists(f):
+            for line in open(f, encoding="utf-8"):
+                k, _, v = line.strip().partition("=")
+                if k == "ANTHROPIC_API_KEY":
+                    key = v.strip()
+        if not key:
+            raise ApiError(503, "assistant is not configured")
+        _assist["client"] = anthropic.Anthropic(api_key=key)
+    return _assist["client"]
+
+
+def _assist_catalog():
+    """Frozen, deterministic catalog text (cached by the API as the system prompt prefix)."""
+    if _assist["system"] is None:
+        data = json.load(open(os.path.join(ROOT, "data", "data.json"), encoding="utf-8"))
+        latest, seasons = {}, {}
+        for sem in data["semesters"]:
+            for r in sem["rows"]:
+                if r.get("dept") == "Department of Semiconductor Engineering":
+                    continue
+                latest[r["code"]] = r
+                seasons.setdefault(r["code"], set()).add(sem["season"])
+        for c in data["curriculumOnly"]:
+            latest.setdefault(c["code"], c)
+        lines = []
+        for code in sorted(latest):
+            r = latest[code]
+            tr = ", ".join(t["name"] + ("*" if t.get("primary") else "") for t in r.get("tracks") or [])
+            pre = " AND ".join("(" + " or ".join(g) + ")" for g in (r.get("prereq") or data["pdfPrereq"].get(code) or []))
+            lines.append(f"{code} | {r.get('title','')} | {r.get('credits',0):g} cr | {r.get('category','')}/{r.get('area','')}"
+                         f" | tracks: {tr or '-'} | prereq: {pre or '-'} | seasons: {','.join(sorted(seasons.get(code, []))) or 'curriculum only'}"
+                         f" | guide: {data['guideSem'].get(code, '-')}")
+        tracks = {name: t["short"] for name, t in data["tracks"].items()}
+        track_rules = "\n".join(f"- {name} ({t['short']}): required {', '.join(t['major'].get('all', []))}"
+                                 + (f"; one of {', '.join(t['major']['oneOf'])}" if t['major'].get('oneOf') else "")
+                                 + (f"; basic: {', '.join(b['label'] for b in t.get('basic', []))}" if t.get('basic') else "")
+                                 for name, t in sorted(data["tracks"].items()))
+        _assist["codes"] = set(latest)
+        _assist["tracks"] = set(tracks)
+        _assist["system"] = (
+            "You are the course-planning assistant of the DGIST Course Planner, talking to a DGIST undergraduate.\n"
+            "Graduation: 130 credits = 58 basic + 72 advanced; a track (major) needs 27 track credits and its required courses; "
+            "a 2nd major 27, a minor 18 (at most 6 shared credits); UGRP 6 cr, internship 1 cr, non-track/convergence 6 cr. "
+            "For 2025+ entrants AI Basics (BE201 = CSE204) counts as CSE track credit. Korean students start in spring, "
+            "international students in fall; guide 'Y-S' = S-th semester of year Y of study.\n"
+            "Answer briefly and concretely, in the language the student writes in. Use only course codes from the catalog. "
+            "Never suggest a course whose prerequisites the student has not completed or planned earlier. "
+            "When the student asks you to change their plan or profile, return actions: add/remove a course code for the "
+            "next-term plan, or set a profile field (track2 = full track name or empty, track2Mode = none|major|minor, "
+            "maxCredits = 12..21, seasonal = true|false). Return no actions when you are only answering a question. "
+            "For a set action, put the value as a string. For add/remove leave field and value empty; for set leave code empty.\n\n"
+            f"TRACKS:\n{track_rules}\n\nCATALOG (code | title | credits | category/area | tracks (* = primary) | prereq | seasons offered | guide):\n"
+            + "\n".join(lines)
+        )
+    return _assist["system"]
+
+
+ASSIST_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reply": {"type": "string"},
+        "actions": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": ["add", "remove", "set"]},
+                "code": {"type": "string"},
+                "field": {"type": "string", "enum": ["", "track2", "track2Mode", "maxCredits", "seasonal"]},
+                "value": {"type": "string"},
+            },
+            "required": ["type", "code", "field", "value"],
+            "additionalProperties": False,
+        }},
+    },
+    "required": ["reply", "actions"],
+    "additionalProperties": False,
+}
+
+
+def _clean_actions(raw):
+    out = []
+    for a in raw or []:
+        t = a.get("type")
+        if t in ("add", "remove"):
+            code = str(a.get("code", "")).strip()
+            if code in _assist["codes"]:
+                out.append({"type": t, "code": code})
+        elif t == "set":
+            f, v = a.get("field"), str(a.get("value", "")).strip()
+            if f == "track2" and (v == "" or v in _assist["tracks"]):
+                out.append({"type": "set", "field": f, "value": v})
+            elif f == "track2Mode" and v in ("none", "major", "minor"):
+                out.append({"type": "set", "field": f, "value": v})
+            elif f == "maxCredits" and v.isdigit() and 12 <= int(v) <= 21:
+                out.append({"type": "set", "field": f, "value": int(v)})
+            elif f == "seasonal" and v.lower() in ("true", "false"):
+                out.append({"type": "set", "field": f, "value": v.lower() == "true"})
+    return out[:20]
+
+
+def api_assistant(body, ip):
+    now = time.time()
+    with lock:
+        hits = [t for t in assist_hits.get(ip, []) if now - t < ASSIST_RATE[1]]
+        if len(hits) >= ASSIST_RATE[0]:
+            assist_hits[ip] = hits
+            raise ApiError(429, "too many assistant requests, try again in a few minutes")
+        hits.append(now)
+        assist_hits[ip] = hits
+    msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")][-20:]
+    msgs = [{"role": m["role"], "content": str(m.get("content", ""))[:2000]} for m in msgs if str(m.get("content", "")).strip()]
+    while msgs and msgs[0]["role"] != "user":
+        msgs.pop(0)
+    if not msgs or msgs[-1]["role"] != "user":
+        raise ApiError(400, "the last message must be from the user")
+    ctx = body.get("context") or {}
+    prof = ctx.get("profile") or {}
+    context_text = json.dumps({
+        "profile": {k: prof.get(k) for k in ("cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "intake", "seasonal")},
+        "completed": [str(c) for c in (ctx.get("done") or [])][:200],
+        "target_term": str(ctx.get("target", ""))[:40],
+        "current_plan": [str(c) for c in (ctx.get("plan") or [])][:30],
+    }, ensure_ascii=False, sort_keys=True)
+    # volatile student context goes into the last user turn, after the cached catalog prefix
+    msgs[-1] = {"role": "user", "content": f"<student_context>{context_text}</student_context>\n\n{msgs[-1]['content']}"}
+    import anthropic
+    client = _anthropic_client()
+    try:
+        resp = client.beta.messages.create(
+            model=ASSIST_MODEL,
+            max_tokens=4000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system=[{"type": "text", "text": _assist_catalog(), "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+            messages=msgs,
+            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": ASSIST_SCHEMA}},
+        )
+    except anthropic.RateLimitError:
+        raise ApiError(429, "the AI service is busy, try again in a minute")
+    except anthropic.AuthenticationError:
+        raise ApiError(503, "assistant is not configured (bad API key)")
+    except anthropic.APIStatusError as e:
+        raise ApiError(502, f"AI service error {e.status_code}")
+    except anthropic.APIConnectionError:
+        raise ApiError(502, "could not reach the AI service")
+    if resp.stop_reason == "refusal":
+        return {"reply": "Sorry, I can't help with that. Ask me about courses, requirements or your plan.", "actions": []}
+    text = next((b.text for b in resp.content if b.type == "text"), "")
+    try:
+        out = json.loads(text)
+    except ValueError:
+        return {"reply": text[:2000] or "Sorry, something went wrong.", "actions": []}
+    return {"reply": str(out.get("reply", ""))[:4000], "actions": _clean_actions(out.get("actions"))}
 
 
 def main():
