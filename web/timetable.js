@@ -21,7 +21,8 @@
     let fc, err = null;
     try { fc = P.roomForecast(c.cat, term, { minProb: ui.minProb }); } catch (e) { err = e; }
 
-    el.innerHTML = `<section class="card">
+    el.innerHTML = `<section class="card cmp-card" id="cmHost"></section>
+    <section class="card">
       <div class="row-between"><h2>Room forecast: ${esc(term.label)}</h2><span id="rfCount" class="badge"></span></div>
       <div class="controls">
         <label>Term <select id="rfTerm">${S.termOptions(c, ui.termId)}</select></label>
@@ -38,6 +39,9 @@
       <div id="rgBody" class="table-wrap"></div>
     </section>`;
 
+    // campus map with floors + walking directions (campus-map.js); keeps its zoom/route across re-renders
+    if (window.CampusMap) { try { window.CampusMap.mount(el.querySelector("#cmHost"), c, fc); } catch (e) { console.error(e); } }
+    else el.querySelector("#cmHost").remove();
     if (err) el.querySelector("#rfBody").innerHTML = `<p class="bad">roomForecast() failed: ${esc(err.message)}</p>`;
     else drawRooms(c, fc);
     drawRegularity(c);
@@ -78,7 +82,7 @@
         `<div class="room-slot c${hash(x.code) % 8} ${clash.has(i) ? "clash" : ""} ${x.status !== "confirmed" ? "dim" : ""}"
           title="${esc(`${x.code} §${x.sec} ${x.title}\n${x.instructor || ""}\n${x.day} ${x.start}–${x.end}\n${x.status} ${Math.round(x.prob * 100)}%${x.basis ? " · from " + x.basis : ""}${clash.has(i) ? "\noverlaps another course in this room" : ""}`)}">
           <strong>${esc(x.code)}</strong>${doneCodes.has(x.code) ? " ✓" : ""}<br>${esc(x.start)}–${esc(x.end)}</div>`).join("") + `</div>`).join("");
-      return `<div class="room"><h3><span>${esc(r)}</span><span class="muted small">${hrs.toFixed(1)} h/wk</span></h3>
+      return `<div class="room"><h3><span>${esc(r)}${window.CampusMap ? `<button type="button" class="cmp-pin-btn" data-cmp-room="${esc(r)}" title="Show ${esc(r)} on the campus map">📍</button>` : ""}</span><span class="muted small">${hrs.toFixed(1)} h/wk</span></h3>
         <div class="room-week" style="--days:${days.length}">${cols}</div></div>`;
     }).join("");
 
