@@ -58,8 +58,8 @@
     const total = ev.credits.find((c) => c.label === "Graduation total") || { have: ev.totals.total, need: 130 };
     const left = Math.max(0, total.need - total.have);
     const toolbar = `<div class="w-toolbar"><button type="button" class="nobs-btn ${noBS ? "on" : ""}" id="nobsBtn" aria-pressed="${noBS}">
-        <span class="nobs-dot"></span>${noBS ? "🔥 No bullshit: only what's left" : "🔥 No bullshit"}</button>
-        <span class="muted small">${noBS ? `${items.length} of ${all.length} requirements still open` : "Show only what you still have to close"}</span></div>`;
+        <span class="nobs-dot"></span>Only what's left</button>
+        <span class="muted small">${noBS ? `${items.length} of ${all.length} requirements still open` : "Hide what you've already closed"}</span></div>`;
     if (noBS && !items.length) {
       host.innerHTML = toolbar + `<div class="empty-chart">🎓 Nothing left. Every requirement is closed.</div>`;
       $("nobsBtn").addEventListener("click", toggleNoBS);
@@ -118,7 +118,6 @@
     noBS = !noBS;
     try { localStorage.setItem("dgistPlanner.nobs", noBS ? "1" : "0"); } catch (e) { /* ignore */ }
     if (last) drawWheel(last);
-    toast(noBS ? "🔥 Only what's left" : "Showing all requirements", noBS ? "" : "muted");
   }
   function filterNeeds(c) {
     wheelFilter = c && wheelFilter !== c.label ? c.label : null;
@@ -164,55 +163,31 @@
     const rm = roadmapFor(d);
     const start = d.evaluation.totals.total;
     if (!rm || !rm.terms.length) {
-      host.innerHTML = `<div class="empty-chart">${d.evaluation.graduated ? "🎓 Nothing left, you're done!" : "No plan could be built from this semester."}</div>`;
+      host.innerHTML = `<div class="empty-chart">${d.evaluation.graduated ? "Nothing left. You can graduate." : "No plan could be built from this semester."}</div>`;
       return;
     }
-    const terms = rm.terms;
-    const W = 640, H = 300, L = 44, R = 16, T = 20, B = 46;
-    const maxBar = Math.max(21, ...terms.map((t) => t.credits));
-    const cw = (W - L - R) / (terms.length + 1);
-    const yBar = (v) => (v / maxBar) * (H - T - B) * 0.55;           // bars use the lower ~55%
-    const yCum = (v) => H - B - (v / 130) * (H - T - B);             // cumulative line spans full height
+    const cap = Math.max(d.profile.maxCredits || 18, ...rm.terms.map((t) => t.credits));
     let cum = start;
-    const pts = [[L + cw * 0.5, yCum(start)]];
-    const bars = terms.map((t, i) => {
-      const x = L + cw * (i + 1) + cw * 0.18, w = cw * 0.64;
+    const rows = rm.terms.map((t) => {
+      cum += t.credits;
       const by = {};
       t.picks.forEach((p) => { const k = p.bucket || "other"; by[k] = (by[k] || 0) + (p.c.credits || 0); });
-      let y = H - B;
-      const segs = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
-        const h = yBar(v); y -= h;
-        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(0, h - 1.5).toFixed(1)}" rx="4" style="--h:${BUCKET_HUE[k] != null ? BUCKET_HUE[k] : 210}"/>`;
-      }).join("");
-      cum += t.credits;
-      pts.push([x + w / 2, yCum(cum)]);
-      const tip = `${t.term.label} · year ${t.grade}\n${t.credits} cr → ${cum}/130\n` + t.picks.map((p) => `${p.code} ${p.c.title}`).join("\n");
-      return `<g class="t-bar" data-term="${i}" style="--d:${i * 60}ms"><title>${esc(tip)}</title>
-        <rect class="t-hit" x="${(L + cw * (i + 1)).toFixed(1)}" y="${T}" width="${cw.toFixed(1)}" height="${H - T - B + 30}"/>
-        <g class="t-grow">${segs}</g>
-        <text class="t-val" x="${(x + w / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}">${t.credits}</text>
-        <text class="t-lab" x="${(x + w / 2).toFixed(1)}" y="${H - B + 18}">${esc(t.term.season === "fall" ? "F" : t.term.season === "spring" ? "S" : t.term.season[0].toUpperCase())}${String(t.term.year).slice(2)}</text>
-      </g>`;
+      const segs = Object.entries(by).sort((a, b) => b[1] - a[1]);
+      const done = cum >= 130;
+      return `<tr class="${done ? "tr-grad" : ""}">
+        <th scope="row"><b>${esc(t.term.label)}</b><small>Year ${t.grade}</small></th>
+        <td class="tr-load"><div class="tr-seg">${segs.map(([k, v]) => `<i style="width:${(v / cap) * 100}%;--h:${BUCKET_HUE[k] != null ? BUCKET_HUE[k] : 210}" title="${esc(BUCKET_NAME[k] || k)}: ${v} cr"></i>`).join("")}</div>
+          <span class="tr-cr">${t.credits} cr</span></td>
+        <td class="tr-what">${segs.map(([k, v]) => `<span style="--h:${BUCKET_HUE[k] != null ? BUCKET_HUE[k] : 210}">${esc(BUCKET_NAME[k] || k)} ${v}</span>`).join("")}</td>
+        <td class="tr-cum"><b>${Math.min(cum, 999)}</b><small>/130</small><div class="tr-cumbar"><i style="width:${Math.min(100, (cum / 130) * 100)}%"></i></div></td>
+      </tr>`;
     }).join("");
-    const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join("");
-    const area = line + `L${pts[pts.length - 1][0].toFixed(1)} ${H - B}L${pts[0][0].toFixed(1)} ${H - B}Z`;
-    const grid = [0, 30, 60, 90, 130].map((v) => `<g class="t-grid ${v === 130 ? "goal" : ""}"><line x1="${L}" x2="${W - R}" y1="${yCum(v).toFixed(1)}" y2="${yCum(v).toFixed(1)}"/><text x="${L - 8}" y="${(yCum(v) + 4).toFixed(1)}">${v}</text></g>`).join("");
-    const lastPt = pts[pts.length - 1];
-    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="t-svg" role="img" aria-label="Credits trajectory">
-        <defs><linearGradient id="tArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>
-        ${grid}
-        <text class="t-goal" x="${W - R}" y="${(yCum(130) - 6).toFixed(1)}">🎓 130</text>
-        ${bars}
-        <path class="t-area" d="${area}"/>
-        <path class="t-line" d="${line}"/>
-        ${pts.map((p, i) => `<circle class="t-dot ${i === 0 ? "now" : ""}" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${i === 0 ? 6 : 4.5}"/>`).join("")}
-        <text class="t-lab now" x="${pts[0][0].toFixed(1)}" y="${H - B + 18}">now</text>
-        <text class="t-cum" x="${(lastPt[0] - 6).toFixed(1)}" y="${(lastPt[1] - 12).toFixed(1)}">${Math.min(999, cum)}</text>
-      </svg>
-      <div class="t-legend">${[...new Set(terms.flatMap((t) => t.picks.map((p) => p.bucket)))].filter(Boolean).map((k) => `<span style="--h:${BUCKET_HUE[k] != null ? BUCKET_HUE[k] : 210}"><i></i>${esc(BUCKET_NAME[k] || k)}</span>`).join("")}
-        <span class="t-leg-line"><i></i>Total credits</span></div>
-      <p class="t-foot">${rm.final.graduated ? `🎓 Graduation-ready after <b>${esc(terms[terms.length - 1].term.label)}</b> · ${terms.length} semester${terms.length === 1 ? "" : "s"}` : `Not finished within ${terms.length} semesters, see Roadmap`} · <a href="#roadmap" data-goto="roadmap">open roadmap →</a></p>`;
-    host.querySelectorAll(".t-bar").forEach((g) => g.addEventListener("click", () => S.show("map")));
+    host.innerHTML = `<div class="table-wrap tr-wrap"><table class="tr-table">
+        <thead><tr><th>Semester</th><th>Credits</th><th>What kind</th><th>Total after</th></tr></thead>
+        <tbody><tr class="tr-now"><th scope="row"><b>Now</b><small>${d.profile.semestersDone} semesters done</small></th><td></td><td></td>
+          <td class="tr-cum"><b>${start}</b><small>/130</small><div class="tr-cumbar"><i style="width:${Math.min(100, (start / 130) * 100)}%"></i></div></td></tr>${rows}</tbody>
+      </table></div>
+      <p class="t-foot">${rm.final.graduated ? `Graduation-ready after <b>${esc(rm.terms[rm.terms.length - 1].term.label)}</b> (${rm.terms.length} semester${rm.terms.length === 1 ? "" : "s"}).` : `Not finished within ${rm.terms.length} semesters.`} <a href="#roadmap" data-goto="roadmap">See the courses →</a></p>`;
   }
 
   /* ===================== course map (staircase) ===================== */

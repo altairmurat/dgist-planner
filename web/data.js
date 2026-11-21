@@ -99,50 +99,29 @@
     const by = (label) => ev.credits.find((x) => x.label === label) || null;
     const total = by("Graduation total") || { have: ev.totals.total, need: 130 };
     const basic = by("Basic total"), adv = by("Advanced total");
-    const track = ev.credits.find((x) => x.group === "Track");
     const met = ev.needs.filter((n) => n.met).length;
     const left = Math.max(0, total.need - total.have);
     const perTerm = (d.profile && d.profile.maxCredits) || 18;
     const termsLeft = Math.ceil(left / perTerm);
+    const nDone = d.done ? d.done.size : 0;
     const plan = d.plan;
-    const tr = d.data.tracks[d.profile.track] || {};
-    const L = (window.PlannerLook || (() => ({ icon: "🎓", hue: 230 })))(tr.short);
-    const nDone = d.done ? (d.done.size != null ? d.done.size : d.done.length) : 0;
-    const tile = (x, label, cls) => x ? `<div class="tile ${cls || ""}">
-        <div class="tile-top"><span class="tile-label">${esc(label)}</span><span class="tile-pct">${Math.min(100, Math.round(x.have / x.need * 100))}%</span></div>
-        <div class="tile-num">${x.have}<span>/ ${x.need}</span></div>
-        <div class="bar-track"><div class="bar-fill ${x.have >= x.need ? "done" : ""}" style="width:${Math.min(100, x.have / x.need * 100)}%"></div></div>
-      </div>` : "";
-    host.innerHTML = `
-      <section class="hero-main card" style="--h:${L.hue}">
-        <span class="hero-emoji" aria-hidden="true">${L.icon}</span>
-        <div class="hero-ring">${ring(total.have, total.need, 168)}
-          <div class="hero-ring-text"><b>${total.have}</b><span>of ${total.need} credits</span></div></div>
+    const pct = Math.min(100, Math.round((total.have / total.need) * 100));
+    const stat = (label, x) => x ? `<div class="hs"><span>${esc(label)}</span><b>${x.have}<small> / ${x.need}</small></b></div>` : "";
+    host.innerHTML = `<section class="hero-main card">
         <div class="hero-copy">
-          <p class="eyebrow">${esc(d.profile ? (d.data.tracks[d.profile.track] || {}).short || d.profile.track : "")} · enrolled ${d.profile ? d.profile.cohort : ""} · ${d.profile ? d.profile.semestersDone : 0} semesters done</p>
-          <h1 class="hero-title">${ev.graduated ? "You're ready to graduate 🎓" : nDone === 0 ? "Let's build your plan 👋" : `<span class="grad-text">${left}</span> credits to go`}</h1>
-          <p class="lead">${ev.graduated ? "All credit and course requirements are met." : nDone === 0 ? "Start by telling us which courses you've already passed. It takes a minute." : `About ${termsLeft} more term${termsLeft === 1 ? "" : "s"} at ${perTerm} credits per term. ${met} of ${ev.needs.length} required courses done.`}</p>
-          <div class="hero-actions">
-            ${nDone === 0 ? `<button type="button" class="btn btn-lg" onclick="window.PlannerWizard && window.PlannerWizard.open()">✨ Start setup</button><a href="#courses" class="btn btn-ghost btn-lg" data-goto="courses">📚 Add courses</a>` : ""}
-            ${plan && nDone ? `<a href="#plan" class="btn btn-lg" data-goto="plan">🗓️ ${esc(d.term.label)} plan · ${plan.picks.length} courses</a>` : ""}
-            ${nDone ? `<a href="#roadmap" class="btn btn-ghost btn-lg" data-goto="roadmap">🗺️ Full roadmap</a>` : ""}
-          </div>
+          <h1 class="hero-title">${ev.graduated ? "You can graduate 🎓" : nDone === 0 ? "Add the courses you've passed" : `${left} credits to go`}</h1>
+          <p class="lead">${ev.graduated ? "All credit and course requirements are met."
+            : nDone === 0 ? "Import them from the portal or tick them in My courses, then the plan fills in."
+            : `About ${termsLeft} more semester${termsLeft === 1 ? "" : "s"} at ${perTerm} credits. ${ev.needs.length - met} required course${ev.needs.length - met === 1 ? "" : "s"} still open.`}</p>
+          <div class="hero-bar"><i style="width:${pct}%"></i></div>
+          <div class="hero-stats">${stat("Total", total)}${stat("Basic", basic)}${stat("Advanced", adv)}
+            <div class="hs"><span>Required courses</span><b>${met}<small> / ${ev.needs.length}</small></b></div></div>
         </div>
-      </section>
-      <div class="tiles">
-        ${tile(basic, "Basic")}
-        ${tile(adv, "Advanced")}
-        ${tile(track, "Track")}
-        <div class="tile"><div class="tile-top"><span class="tile-label">Required courses</span><span class="tile-pct">${Math.round(met / Math.max(1, ev.needs.length) * 100)}%</span></div>
-          <div class="tile-num">${met}<span>/ ${ev.needs.length}</span></div>
-          <div class="bar-track"><div class="bar-fill ${met >= ev.needs.length ? "done" : ""}" style="width:${met / Math.max(1, ev.needs.length) * 100}%"></div></div></div>
-      </div>
-      <div class="steps">
-        <a class="step done" href="#overview" onclick="window.PlannerWizard && window.PlannerWizard.open(); return false;"><span class="step-n">✓</span><span><b>${L.icon} ${esc(tr.short || "Track")}</b><small>Track chosen · change</small></span></a>
-        <a class="step ${nDone ? "done" : "todo"}" href="#courses" data-goto="courses"><span class="step-n">${nDone ? "✓" : "2"}</span><span><b>${nDone ? `${nDone} courses passed` : "Add your courses"}</b><small>${nDone ? "Edit the list" : "Tick or paste them"}</small></span></a>
-        <a class="step ${nDone ? "todo" : ""}" href="#plan" data-goto="plan"><span class="step-n">3</span><span><b>Plan ${esc(d.term ? d.term.label : "next term")}</b><small>${plan ? `${plan.picks.length} courses · ${plan.credits} cr suggested` : "Recommended courses"}</small></span></a>
-        <a class="step" href="#roadmap" data-goto="roadmap"><span class="step-n">4</span><span><b>Road to graduation</b><small>Every semester until you're done</small></span></a>
-      </div>`;
+        <div class="hero-actions">
+          ${nDone === 0 ? `<button type="button" class="btn btn-lg" data-portal-import>Import from portal</button><a href="#courses" class="btn btn-ghost btn-lg" data-goto="courses">Tick courses</a>`
+            : `${plan ? `<a href="#plan" class="btn btn-lg" data-goto="plan">${esc(d.term.label)} plan · ${plan.picks.length} courses</a>` : ""}<a href="#roadmap" class="btn btn-ghost btn-lg" data-goto="roadmap">Roadmap</a>`}
+        </div>
+      </section>`;
   }
 
   /* ---------- profile summary strip + nav card ---------- */
@@ -178,7 +157,7 @@
   /* ---------- tabs ---------- */
   const panels = {};
   let active = "overview";
-  const ORDER = ["overview", "courses", "plan", "roadmap", "map", "rooms", "data", "settings"];
+  const ORDER = ["overview", "courses", "plan", "roadmap", "map", "assistant", "rooms", "data", "settings"];
   const BOTTOM = new Set(["data", "settings"]); // shown under "More" at the bottom of the left nav
   const DEFAULT_TAB = "overview";
   function setupTabs() {

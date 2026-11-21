@@ -223,7 +223,7 @@
   }, true);
 
   /* ---------- decorate static UI ---------- */
-  const TAB_ICONS = { overview: "🏠", courses: "📚", plan: "🗓️", roadmap: "🗺️", map: "🧭", rooms: "🏫", data: "📂", settings: "⚙️" };
+  const TAB_ICONS = { overview: "🏠", courses: "📚", plan: "🗓️", roadmap: "🗺️", map: "🧭", assistant: "💬", rooms: "🏫", data: "📂", settings: "⚙️" };
   function decorate() {
     document.querySelectorAll("[data-tab-btn]").forEach((b) => {
       const ic = TAB_ICONS[b.dataset.tabBtn];
