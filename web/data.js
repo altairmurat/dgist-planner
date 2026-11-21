@@ -77,6 +77,7 @@
   document.addEventListener("planner:render", (e) => {
     const d = e.detail || {};
     try { renderHero(d); } catch (err) { console.error(err); }
+    try { renderMe(d); } catch (err) { console.error(err); }
     live = { profile: d.profile, done: new Set(d.done || []), extra: d.extra, termId: d.term && d.term.id };
     clearTimeout(tmr); tmr = setTimeout(notify, 30); // coalesce bursts; app.js render stays snappy
   });
@@ -144,6 +145,26 @@
       </div>`;
   }
 
+  /* ---------- profile summary strip + nav card ---------- */
+  function renderMe(d) {
+    const p = d.profile, tr = d.data.tracks[p.track] || {};
+    const L = (window.PlannerLook || (() => ({ icon: "🎓", hue: 230 })))(tr.short);
+    const fall = p.intake === "fall";
+    const nDone = d.done ? d.done.size : 0;
+    const t2 = p.track2 && p.track2Mode !== "none" ? (d.data.tracks[p.track2] || {}).short : "";
+    const nowTerm = P.semesterTerm && p.semestersDone > 0 ? P.semesterTerm(p, p.semestersDone) : null;
+    const sum = document.getElementById("profileSummary");
+    if (sum) sum.innerHTML = `
+      <button type="button" class="ps-chip ps-track" data-goto="settings" style="--h:${L.hue}"><span>${L.icon}</span>${esc(tr.short || p.track)}${t2 ? ` <small>+ ${esc(t2)} ${p.track2Mode === "minor" ? "minor" : "2nd major"}</small>` : ""}</button>
+      <button type="button" class="ps-chip" data-goto="settings"><span>${fall ? "🌏" : "🇰🇷"}</span>${fall ? "International · fall intake" : "Korean · spring intake"}</button>
+      <button type="button" class="ps-chip" data-goto="settings"><span>🎓</span>Class of ${p.cohort}${fall ? " (fall)" : ""}</button>
+      <button type="button" class="ps-chip" data-goto="settings"><span>📍</span>${p.semestersDone} semester${p.semestersDone === 1 ? "" : "s"} done${nowTerm ? ` <small>through ${esc(nowTerm.label)}</small>` : ""}</button>
+      <button type="button" class="ps-chip" data-goto="courses"><span>📚</span>${nDone} course${nDone === 1 ? "" : "s"} passed</button>
+      <button type="button" class="ps-chip ps-next" data-goto="plan"><span>🗓️</span>Planning ${esc(d.term ? d.term.label : "")} <b>→</b></button>`;
+    const me = document.getElementById("navMe");
+    if (me) me.innerHTML = `<span class="me-av" style="--h:${L.hue}">${L.icon}</span><span class="me-text"><b>${esc(tr.short || "Student")} · ${fall ? "Intl" : "Korean"}</b><small>${p.cohort} · sem ${p.semestersDone + 1} next · ${d.evaluation ? d.evaluation.totals.total : 0}/130 cr</small></span><span class="me-gear">⚙️</span>`;
+  }
+
   /* ---------- helpers shared with roadmap.js / timetable.js ---------- */
   function statusBadge(pred) {
     const pct = pred.prob != null ? ` ${Math.round(pred.prob * 100)}%` : "";
@@ -157,15 +178,18 @@
   /* ---------- tabs ---------- */
   const panels = {};
   let active = "overview";
-  const ORDER = ["overview", "courses", "plan", "roadmap", "rooms", "data"];
+  const ORDER = ["overview", "courses", "plan", "roadmap", "map", "rooms", "data", "settings"];
+  const BOTTOM = new Set(["data", "settings"]); // shown under "More" at the bottom of the left nav
   const DEFAULT_TAB = "overview";
   function setupTabs() {
     const main = document.querySelector(".main");
     if (!main || document.querySelector(".tabs")) return;
-    const bar = document.createElement("nav");
-    bar.className = "tabs"; bar.setAttribute("role", "tablist");
-    const host = document.querySelector(".top-inner") || document.querySelector(".top"), info = document.getElementById("dataInfo");
-    if (host) host.insertBefore(bar, info && info.parentNode === host ? info : null); else main.prepend(bar);
+    // left nav (index.html has #navTabs / #navBottomTabs); fall back to a bar above the content
+    let bar = document.getElementById("navTabs");
+    if (!bar) { bar = document.createElement("nav"); main.prepend(bar); }
+    bar.classList.add("tabs"); bar.setAttribute("role", "tablist");
+    const low = document.getElementById("navBottomTabs");
+    if (low) { low.classList.add("tabs", "tabs-low"); low.setAttribute("role", "tablist"); }
     // panels already in index.html (overview / courses / plan)
     main.querySelectorAll(":scope > [data-panel]").forEach((el) => {
       const name = el.getAttribute("data-panel");
@@ -180,7 +204,7 @@
   }
   function addTab(name, title, render) {
     const main = document.querySelector(".main");
-    const bar = document.querySelector(".tabs");
+    const bar = (BOTTOM.has(name) && document.getElementById("navBottomTabs")) || document.querySelector(".tabs");
     if (!panels[name]) {
       const el = document.createElement("div");
       el.className = "tab-panel"; el.setAttribute("data-panel", name); el.hidden = true;
@@ -200,7 +224,12 @@
     if (!panels[name]) name = DEFAULT_TAB;
     active = name;
     Object.entries(panels).forEach(([n, p]) => { p.el.hidden = n !== name; });
-    document.querySelectorAll(".tabs .tab").forEach((b) => b.setAttribute("aria-selected", String(b.getAttribute("data-tab-btn") === name)));
+    document.querySelectorAll("[data-tab-btn]").forEach((b) => b.setAttribute("aria-selected", String(b.getAttribute("data-tab-btn") === name)));
+    const pt = document.getElementById("pageTitle"), ps = document.getElementById("pageSub");
+    if (pt) pt.textContent = panels[name].title;
+    if (ps) ps.textContent = panels[name].el.getAttribute("data-sub") || "";
+    document.body.setAttribute("data-tab", name);
+    window.scrollTo(0, 0);
     lsSet(TABKEY, name);
     if (panels[name].render && cat && dirty[name] !== false) { dirty[name] = false; panels[name].render(ctx()); }
   }

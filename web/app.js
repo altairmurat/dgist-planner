@@ -9,7 +9,7 @@
 
   let data, cat, terms = [];
   let state = {
-    profile: { cohort: 2025, semestersDone: 2, track: "Computer Science and Engineering", track2: "", track2Mode: "none", maxCredits: 18 },
+    profile: { cohort: 2025, semestersDone: 2, track: "Computer Science and Engineering", track2: "", track2Mode: "none", maxCredits: 18, intake: "spring" },
     doneText: "", target: null,
     added: [],      // codes the user forced into the plan
     removed: [],    // codes the user removed from the plan
@@ -43,6 +43,15 @@
   const course = (code) => cat.courses[code] || cat.courses[cat.equivOf(code).find((e) => cat.courses[e])] || null;
 
   /* ---------- profile form ---------- */
+  /* default target term = the student's next semester of study (fall intake aware), if we can plan it */
+  function defaultTarget() {
+    try {
+      const t = P.nextTermFor ? P.nextTermFor(state.profile) : null;
+      if (t && terms.some((x) => x.id === t.id)) return t.id;
+      if (t && t.key > terms[terms.length - 1].key) return terms[terms.length - 1].id;
+    } catch (e) { /* older engine */ }
+    return terms[cat.semesters.length].id;
+  }
   function initForm() {
     $("cohort").innerHTML = [2023, 2024, 2025, 2026].map((y) => `<option>${y}</option>`).join("");
     const tracks = Object.keys(data.tracks);
@@ -51,24 +60,29 @@
     const last = cat.semesters[cat.semesters.length - 1];
     terms = [...cat.semesters, ...P.nextTerms(last.year, last.season, 6, true)];
     $("target").innerHTML = terms.map((t) => `<option value="${t.id}">${t.label}${cat.semesters.some((s) => s.id === t.id) ? " (table loaded)" : ""}</option>`).join("");
-    if (!state.target || !terms.some((t) => t.id === state.target)) state.target = terms[cat.semesters.length].id;
+    if (!state.target || !terms.some((t) => t.id === state.target)) state.target = defaultTarget();
 
     const p = state.profile;
+    if ($("intake")) $("intake").value = p.intake === "fall" ? "fall" : "spring";
     $("cohort").value = p.cohort; $("semestersDone").value = p.semestersDone; $("track").value = p.track;
     $("track2").value = p.track2; $("track2Mode").value = p.track2Mode; $("maxCredits").value = p.maxCredits;
     $("target").value = state.target; $("doneInput").value = state.doneText;
 
     const onProfile = () => {
+      const prev = state.profile;
       const t2 = $("track2").value;
       state.profile = {
         cohort: +$("cohort").value, semestersDone: Math.max(0, +$("semestersDone").value || 0),
         track: $("track").value, track2: t2, track2Mode: t2 ? $("track2Mode").value : "none",
         maxCredits: Math.min(21, Math.max(12, +$("maxCredits").value || 18)),
+        intake: $("intake") ? ($("intake").value === "fall" ? "fall" : "spring") : (prev.intake || "spring"),
       };
-      state.target = $("target").value;
+      // where the student is changed → jump to their next semester of study (intake-aware)
+      const moved = prev.cohort !== state.profile.cohort || prev.semestersDone !== state.profile.semestersDone || prev.intake !== state.profile.intake;
+      if (moved) { state.target = defaultTarget(); $("target").value = state.target; } else state.target = $("target").value;
       resetPlanEdits(); render();
     };
-    ["cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "target"].forEach((id) => $(id).addEventListener("change", onProfile));
+    ["cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "target", "intake"].forEach((id) => $(id) && $(id).addEventListener("change", onProfile));
     let tmr;
     let stmr;
     $("search").addEventListener("input", () => { clearTimeout(stmr); stmr = setTimeout(() => renderChecklist(new Set(parseDone(state.doneText).known)), 120); });
@@ -261,6 +275,8 @@
     if (q.has("cohort")) state.profile.cohort = +q.get("cohort") || state.profile.cohort;
     if (q.has("track")) state.profile.track = q.get("track");
     if (q.has("max")) state.profile.maxCredits = +q.get("max") || 18;
+    if (q.has("intake")) state.profile.intake = q.get("intake") === "fall" ? "fall" : "spring";
+    if (q.has("sem") || q.has("cohort") || q.has("intake")) state.target = null; // recompute from the imported profile
   }
 
   /* ---------- boot ---------- */
