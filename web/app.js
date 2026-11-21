@@ -9,7 +9,7 @@
 
   let data, cat, terms = [];
   let state = {
-    profile: { cohort: 2025, semestersDone: 2, track: "Computer Science and Engineering", track2: "", track2Mode: "none", maxCredits: 18, intake: "spring" },
+    profile: { cohort: 2025, semestersDone: 2, track: "Computer Science and Engineering", track2: "", track2Mode: "none", maxCredits: 18, intake: "spring", seasonal: false, seasonalMaxCredits: 6 },
     doneText: "", target: null,
     added: [],      // codes the user forced into the plan
     removed: [],    // codes the user removed from the plan
@@ -52,18 +52,28 @@
     } catch (e) { /* older engine */ }
     return terms[cat.semesters.length].id;
   }
+  /* plannable terms: loaded tables (last 2 years) + upcoming ones; summer/winter only when profile.seasonal */
+  function fillTerms() {
+    const last = cat.semesters[cat.semesters.length - 1];
+    const seasonal = !!state.profile.seasonal;
+    const recent = cat.semesters.filter((s) => s.key >= last.key - 20 && (seasonal || s.season === "spring" || s.season === "fall"));
+    terms = [...recent, ...P.nextTerms(last.year, last.season, seasonal ? 12 : 6, !seasonal)];
+    const loaded = new Set(cat.semesters.map((s) => s.id));
+    $("target").innerHTML = terms.map((t) => `<option value="${t.id}">${t.label}${t.season === "summer" || t.season === "winter" ? " session" : ""}${loaded.has(t.id) ? " (timetable)" : ""}</option>`).join("");
+    if (state.target) $("target").value = state.target;
+  }
   function initForm() {
     $("cohort").innerHTML = [2023, 2024, 2025, 2026].map((y) => `<option>${y}</option>`).join("");
     const tracks = Object.keys(data.tracks);
     $("track").innerHTML = tracks.map((t) => `<option value="${esc(t)}">${esc(t)} (${esc(data.tracks[t].short)})</option>`).join("");
     $("track2").innerHTML = `<option value="">—</option>` + tracks.map((t) => `<option value="${esc(t)}">${esc(t)} (${esc(data.tracks[t].short)})</option>`).join("");
-    const last = cat.semesters[cat.semesters.length - 1];
-    terms = [...cat.semesters, ...P.nextTerms(last.year, last.season, 6, true)];
-    $("target").innerHTML = terms.map((t) => `<option value="${t.id}">${t.label}${cat.semesters.some((s) => s.id === t.id) ? " (table loaded)" : ""}</option>`).join("");
+    fillTerms();
     if (!state.target || !terms.some((t) => t.id === state.target)) state.target = defaultTarget();
 
     const p = state.profile;
     if ($("intake")) $("intake").value = p.intake === "fall" ? "fall" : "spring";
+    if ($("seasonal")) $("seasonal").checked = !!p.seasonal;
+    if ($("seasonalMaxCredits")) $("seasonalMaxCredits").value = p.seasonalMaxCredits || 6;
     $("cohort").value = p.cohort; $("semestersDone").value = p.semestersDone; $("track").value = p.track;
     $("track2").value = p.track2; $("track2Mode").value = p.track2Mode; $("maxCredits").value = p.maxCredits;
     $("target").value = state.target; $("doneInput").value = state.doneText;
@@ -76,13 +86,16 @@
         track: $("track").value, track2: t2, track2Mode: t2 ? $("track2Mode").value : "none",
         maxCredits: Math.min(21, Math.max(12, +$("maxCredits").value || 18)),
         intake: $("intake") ? ($("intake").value === "fall" ? "fall" : "spring") : (prev.intake || "spring"),
+        seasonal: $("seasonal") ? $("seasonal").checked : !!prev.seasonal,
+        seasonalMaxCredits: $("seasonalMaxCredits") ? Math.min(9, Math.max(1, +$("seasonalMaxCredits").value || 6)) : (prev.seasonalMaxCredits || 6),
       };
+      if (prev.seasonal !== state.profile.seasonal) { fillTerms(); if (!terms.some((t) => t.id === $("target").value)) $("target").value = defaultTarget(); }
       // where the student is changed → jump to their next semester of study (intake-aware)
       const moved = prev.cohort !== state.profile.cohort || prev.semestersDone !== state.profile.semestersDone || prev.intake !== state.profile.intake;
       if (moved) { state.target = defaultTarget(); $("target").value = state.target; } else state.target = $("target").value;
       resetPlanEdits(); render();
     };
-    ["cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "target", "intake"].forEach((id) => $(id) && $(id).addEventListener("change", onProfile));
+    ["cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "target", "intake", "seasonal", "seasonalMaxCredits"].forEach((id) => $(id) && $(id).addEventListener("change", onProfile));
     let tmr;
     let stmr;
     $("search").addEventListener("input", () => { clearTimeout(stmr); stmr = setTimeout(() => renderChecklist(new Set(parseDone(state.doneText).known)), 120); });
@@ -286,7 +299,7 @@
     data = d;
     cat = P.buildCatalog(data, data.semesters);
     buildCodeIndex();
-    $("dataInfo").textContent = `Tables: ${cat.semesters.map((s) => s.label).join(", ")}`;
+    $("dataInfo").textContent = `${cat.semesters.length} timetables · latest ${cat.semesters[cat.semesters.length - 1].label}`;
     initForm();
     render();
   }).catch((err) => {

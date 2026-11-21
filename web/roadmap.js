@@ -36,7 +36,7 @@
             <div class="bk">${esc(BUCKET[p.bucket] || p.bucket || "")}${where ? ` · <span style="text-transform:none">${esc(where)}</span>` : ""}</div></div>`;
         }).join("");
         const pct = Math.min(100, Math.round((cum / 130) * 100));
-        return `<div class="rm-col ${over ? "over" : ""}">
+        return `<div class="rm-col ${over ? "over" : ""} ${(t.term.season === "summer" || t.term.season === "winter") ? "rm-season" : ""}">
           <h3>${esc(t.term.label)}</h3>
           <div class="rm-meta"><span>Year ${t.grade}</span><span class="rm-cr num">${t.credits} cr</span></div>
           ${items || `<div class="muted small">no courses</div>`}

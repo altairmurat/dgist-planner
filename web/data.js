@@ -55,8 +55,8 @@
     const st = lsGet(STORE, {}) || {};
     if (live) {
       const last = cat.semesters[cat.semesters.length - 1];
-      const terms = [...cat.semesters, ...P.nextTerms(last.year, last.season, 6, true)];
-      const term = terms.find((t) => t.id === live.termId) || terms[cat.semesters.length];
+      const terms = live.terms && live.terms.length ? live.terms : [...cat.semesters, ...P.nextTerms(last.year, last.season, 6, true)];
+      const term = terms.find((t) => t.id === live.termId) || terms[terms.length - 1];
       return { data, cat, profile: live.profile, done: live.done, extra: live.extra || {}, term, terms };
     }
     const profile = { cohort: 2025, semestersDone: 2, track: "Computer Science and Engineering", track2: "", track2Mode: "none", maxCredits: 18, ...(st.profile || {}) };
@@ -78,7 +78,7 @@
     const d = e.detail || {};
     try { renderHero(d); } catch (err) { console.error(err); }
     try { renderMe(d); } catch (err) { console.error(err); }
-    live = { profile: d.profile, done: new Set(d.done || []), extra: d.extra, termId: d.term && d.term.id };
+    live = { profile: d.profile, done: new Set(d.done || []), extra: d.extra, termId: d.term && d.term.id, terms: d.terms };
     clearTimeout(tmr); tmr = setTimeout(notify, 30); // coalesce bursts; app.js render stays snappy
   });
   const soon = () => { clearTimeout(tmr); tmr = setTimeout(notify, 400); };
