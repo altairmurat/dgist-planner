@@ -53,7 +53,7 @@
         <textarea id="asIn" rows="2" placeholder="e.g. I want to become a semiconductor specialist too" ${busy ? "disabled" : ""}></textarea>
         <button class="btn btn-lg" type="submit" ${busy ? "disabled" : ""}>${busy ? "Thinking…" : "Ask"}</button>
       </form>
-      <div class="as-foot small muted">${mode === "local" ? "Offline mode: matching by keywords in course titles. Full answers need the assistant server." : mode === "ai" ? "Answers by Claude, using your profile and the course catalog. Check before registering." : ""}
+      <div class="as-foot small muted">${mode === "local" ? "Offline mode: the AI is unavailable right now, so this matches keywords in course titles." : mode === "ai" ? "AI answers (Gemini) based on your profile and the course catalog. Double-check before registering." : ""}
         ${msgs.length ? `<button type="button" class="link-btn" id="asClear">Clear chat</button>` : ""}</div>
     </section>`;
     const log = $("asLog"); if (log) log.scrollTop = log.scrollHeight;
