@@ -134,7 +134,7 @@
   function renderChecklist(done) {
     const has = P.makeHas(cat, done);
     const q = $("search").value.trim().toLowerCase();
-    const list = Object.values(cat.courses).filter((c) => !c.pseudo && (!q || c.code.toLowerCase().includes(q) || (c.title || "").toLowerCase().includes(q)));
+    const list = Object.values(cat.courses).filter((c) => !c.pseudo && !(cat.canonicalOf && cat.canonicalOf(c.code) !== c.code) && (!q || c.code.toLowerCase().includes(q) || (c.title || "").toLowerCase().includes(q)));
     const groups = {};
     list.forEach((c) => (groups[c.area || "Other"] = groups[c.area || "Other"] || []).push(c));
     const order = Object.keys(groups).sort((a, b) => AREA_ORDER(a) - AREA_ORDER(b) || a.localeCompare(b));

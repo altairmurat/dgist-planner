@@ -135,7 +135,7 @@
     }
     const has = P.makeHas(c.cat, c.done);
     const kws = topics.flatMap((t) => t.kw);
-    const scored = Object.values(c.cat.courses).filter((x) => !x.pseudo && !has(x.code)).map((x) => {
+    const scored = Object.values(c.cat.courses).filter((x) => !x.pseudo && !has(x.code) && !(c.cat.canonicalOf && c.cat.canonicalOf(x.code) !== x.code)).map((x) => {
       const t = (x.title || "").toLowerCase();
       const hit = kws.filter((k) => t.includes(k)).length;
       return { x, hit };
