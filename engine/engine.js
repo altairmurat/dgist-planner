@@ -82,6 +82,7 @@
     const equivOf = (c) => classOf[find(c)] || [c];
 
     const courses = {};
+    const restrictedTerms = {}; // code -> Set(semester id) of Semiconductor-dept-only sections
     for (const s of semesters) {
       for (const r of s.rows) {
         const restricted = r.dept === RESTRICTED_DEPT;
@@ -94,11 +95,15 @@
             tracks: r.tracks, type: r.type, prereq: r.prereq, prereqRaw: r.prereqRaw, lastSeen: s.id, classification: r.classification });
         }
         if (!restricted) (c.offerings[s.id] = c.offerings[s.id] || []).push(r);
+        else (restrictedTerms[r.code] = restrictedTerms[r.code] || new Set()).add(s.id);
       }
     }
     for (const cc of data.curriculumOnly) {
       if (equivOf(cc.code).some((e) => courses[e] && !courses[e].restrictedOnly)) continue;
-      courses[cc.code] = { ...cc, offerings: {}, restrictedOnly: false, curriculumOnly: true };
+      // season hint: an equivalent code taught only by the (restricted) Semiconductor dept.
+      const hint = [];
+      equivOf(cc.code).forEach((e) => (restrictedTerms[e] || []).forEach((t) => hint.push({ code: e, term: t })));
+      courses[cc.code] = { ...cc, offerings: {}, restrictedOnly: false, curriculumOnly: true, restrictedHint: hint };
     }
     for (const code of Object.keys(courses)) {
       const c = courses[code];
@@ -116,7 +121,8 @@
   /* ---------------- Profile helpers ---------------- */
   function bucketOf(c, profile) {
     if (!c) return "other";
-    if (profile.cohort >= 2025 && (c.code === "BE201")) return "track";
+    // AI Basics (BE201 ≡ CSE204): basic engineering for ≤2024 entrants, CSE track for 2025+
+    if (c.code === "BE201" || c.code === "CSE204") return profile.cohort >= 2025 ? "track" : "beng";
     const a = c.area;
     if (["Mathematics", "Physics", "Chemistry", "Biology"].includes(a)) return "bsci";
     if (a === "Computer Engineering") return "beng";
@@ -133,6 +139,7 @@
   }
   function tracksOf(c, profile) {
     if (profile.cohort >= 2025 && c.code === "BE201") return ["Computer Science and Engineering"];
+    if (profile.cohort <= 2024 && c.code === "CSE204") return [];
     return (c.tracks || []).map((t) => t.name);
   }
 
@@ -157,7 +164,7 @@
     all("Physics", ["BS103a"], "Basic Science — Physics (mandatory)");
     anyOf("Physics", "General Physics Lab I or II", ["BS104a", "BS106a"], "Basic Science — Physics lab");
     all("Chemistry", ["BS118", "BS113"], "Basic Science — Chemistry (mandatory)");
-    anyOf("Life Science", "General Biology I or Introduction to Biology", ["BS116", "BS114"], "Basic Science — Life Science");
+    N.push({ group: "Life Science", kind: "any", label: "General Biology I or Introduction to Biology", any: ["BS116", "BS114"], why: "Basic Science — Life Science", exclusive: true });
     all("Life Science", ["BS115"], "Basic Science — Life Science lab");
     // Basic engineering
     all("Basic Engineering", profile.cohort <= 2024 ? ["BE101a", "BE202", "BE201"] : ["BE101a", "BE202"], "Basic Engineering — CS (mandatory)");
@@ -175,7 +182,7 @@
       (spec.all || []).forEach((code) => N.push({ group: g, kind: "any", label: name(code), any: [code], why: `${t.short} ${mode} required`, track: tname, core: true }));
       if (spec.oneOf) N.push({ group: g, kind: "any", label: spec.oneOf.map(name).join(" or "), any: spec.oneOf, why: `${t.short} ${mode} lab (choose 1)`, track: tname, core: true });
       if (spec.nOf) N.push({ group: g, kind: "nOf", n: spec.nOf, of: spec.of, label: `${spec.nOf} of: ${spec.of.map(name).join(", ")}`, why: `${t.short} minor required`, track: tname, core: true });
-      (t.basic || []).forEach((b) => N.push({ group: g, kind: "any", label: b.label, any: b.any, why: b.label, track: tname }));
+      (t.basic || []).forEach((b) => N.push({ group: g, kind: "any", label: b.label, any: b.any, why: b.label, track: tname, trackBasic: true }));
     };
     if (profile.track) trackNeeds(profile.track, "major");
     if (profile.track2 && profile.track2Mode !== "none" && profile.track2 !== profile.track) trackNeeds(profile.track2, profile.track2Mode);
@@ -258,6 +265,15 @@
       return secs ? { prob: 1, status: "confirmed", sections: secs, basis: target.id } : { prob: 0, status: "not offered", sections: [] };
     }
     const same = cat.semesters.filter((s) => s.season === target.season && s.key < target.key);
+    if (c.curriculumOnly && c.restrictedHint && c.restrictedHint.length) {
+      const sem = (id) => cat.semesters.find((s) => s.id === id);
+      const inSeason = c.restrictedHint.filter((h) => sem(h.term) && sem(h.term).season === target.season);
+      if (inSeason.length) {
+        const h = inSeason[inSeason.length - 1];
+        return { prob: 0.5, status: "possible", sections: [], basis: h.term, history: `taught as ${h.code} (Semiconductor Eng., not open to undergrads) in ${sem(h.term).label}` };
+      }
+      return { prob: 0.1, status: "unlikely", sections: [], history: `${c.restrictedHint[0].code} (Semiconductor Eng.) only seen in other seasons` };
+    }
     const hits = same.filter((s) => c.offerings[s.id]);
     if (same.length) {
       if (hits.length) {
@@ -328,39 +344,58 @@
       return n;
     };
 
+    // alternatives of an already-met exclusive need (e.g. Intro Bio after Gen Bio I) are never suggested
+    const excluded = new Set();
+    ev.needs.filter((n) => n.met && n.exclusive).forEach((n) => n.any.forEach((x) => cat.equivOf(x).forEach((e) => excluded.add(e))));
+    const force = new Set(opts.force || []);
+    const advGap = cred.advanced;
+    const hitsNeed = (n, code) => {
+      const m = (x) => cat.equivOf(x).includes(code);
+      return (n.any && n.any.some(m)) || (n.of && n.of.some(m)) || (n.sets && n.sets.some((st) => st.some(m)));
+    };
+
     const cands = [];
     const blocked = [];
+    const unlikely = [];
     for (const code of Object.keys(cat.courses)) {
       const c = cat.courses[code];
-      if (has(code)) continue;
+      if (has(code) || excluded.has(code)) continue;
       if (c.pseudo && grade < 3) continue;
-      if (code === "UGRP1" && (+extra.ugrp || 0) >= 6) continue;
-      if (code === "UGRP2" && (+extra.ugrp || 0) >= 6) continue;
       const b = bucketOf(c, profile);
-      if (["intern", "urp", "thesis"].includes(b)) continue; // planned manually
-      // equivalence duplicates: skip non-latest alias of a class if another alias exists in catalog & is offered
+      if (["urp", "thesis"].includes(b)) continue; // planned manually
+      if (b === "ugrp" && cred.ugrp <= 0) continue;
+      if (b === "intern" && (cred.intern <= 0 || grade < 2 || c.credits > cred.intern)) continue;
       const pred = predictOffering(cat, code, target);
       if (pred.prob <= 0.05) continue;
       const reasons = [];
       let score = 0;
-      const needsHit = unmet.filter((n) => (n.any && n.any.some((x) => cat.equivOf(x).includes(code))) || (n.of && n.of.some((x) => cat.equivOf(x).includes(code))) || (n.sets && n.sets.some((s) => s.some((x) => cat.equivOf(x).includes(code)))));
+      const needsHit = unmet.filter((n) => hitsNeed(n, code));
       needsHit.forEach((n) => {
         const choose = (n.any && n.any.length > 1) || n.sets || n.kind === "nOf";
-        score += choose ? 55 : 100; reasons.push(n.why);
+        score += n.trackBasic ? 130 : choose ? 55 : 100; reasons.push(n.why);
       });
       const tr = tracksOf(c, profile);
       if (b === "track") {
         const inMine = myTracks.filter((t) => tr.includes(t));
+        const shortName = inMine.map((t) => (data.tracks[t] ? data.tracks[t].short : t)).join(", ");
         if (inMine.length) {
           const short1 = cred.t1 > 0 && tr.includes(profile.track);
           const short2 = cred.t2 > 0 && tr.includes(profile.track2);
-          if (short1 || short2) { score += 22 + (c.tracks || []).filter((t) => t.primary && inMine.includes(t.name)).length * 6; if (!needsHit.length) reasons.push(`Track elective (${inMine.map((t) => data.tracks[t] ? data.tracks[t].short : t).join(", ")})`); }
-        } else score -= 40;
+          const prim = (c.tracks || []).filter((t) => t.primary && inMine.includes(t.name)).length * 6;
+          if (short1 || short2) { score += 22 + prim; if (!needsHit.length) reasons.push(`Track elective (${shortName})`); }
+          else if (advGap > 0) { score += 14 + prim; if (!needsHit.length) reasons.push(`Advanced credits — track elective (${shortName})`); }
+        } else if (advGap > 0 && !needsHit.length) { score += 8; reasons.push("Advanced credits (other track)"); }
+        else if (!needsHit.length) score -= 40;
       }
-      if (b === "hss" && cred.hss > 0) { score += 14; if (!needsHit.length) reasons.push("HSS elective credits"); }
-      if (b === "conv" && cred.conv > 0) { score += 14; if (!needsHit.length) reasons.push("Non-Track/Convergence credits"); }
+      if (b === "adv_other" && advGap > 0) { score += 8; reasons.push("Advanced credits"); }
+      if (b === "hss" && cred.hss > 0) { score += 24; if (!needsHit.length) reasons.push("HSS elective credits"); }
+      if (b === "conv") {
+        if (cred.conv > 0) { score += 20; if (!needsHit.length) reasons.push("Non-Track/Convergence credits"); }
+        else if (advGap > 0) { score += 8; reasons.push("Advanced credits (convergence)"); }
+      }
       if (b === "bsci" && cred.bsci > 0 && !needsHit.length) { score += 12; reasons.push("Basic Science credits"); }
       if (b === "ugrp" && cred.ugrp > 0) { score += 70; reasons.push("UGRP research (6 cr required)"); }
+      if (b === "intern") { score += 40 + (grade >= 3 ? 20 : 0); reasons.push("Internship (1 cr required)"); }
       if (b === "eng" && !needsHit.length) score -= 30;
       if ((b === "beng" || b === "beng_el") && !needsHit.length) score -= 20;
       const u = unlockCount(code);
@@ -370,31 +405,43 @@
         if (gy <= grade) score += 8; else if (gy === grade + 1) score -= 8; else score -= 30;
       } else if (c.level > grade + 1) score -= 25;
       if (!prereqOk(c, has)) { if (score > 20) blocked.push({ code, c, missing: missingPrereqs(c, has), score }); continue; }
+      const raw = score;
       score *= pred.prob;
+      if (pred.status === "unlikely" && !force.has(code)) { if (raw > 20) unlikely.push({ code, c, score: raw, reasons: [...new Set(reasons)], pred, bucket: b }); continue; }
+      if (force.has(code)) { score = Math.max(score, raw, 1000); reasons.unshift("Forced by user"); }
       if (score <= 5) continue;
-      cands.push({ code, c, score, reasons: [...new Set(reasons)], pred, bucket: b });
+      cands.push({ code, c, score, reasons: [...new Set(reasons)], pred, bucket: b, needs: needsHit });
     }
     cands.sort((a, b) => b.score - a.score || a.code.localeCompare(b.code));
 
     // greedy pick with section/time-conflict handling and requirement de-duplication
     const picks = []; let credits = 0; const pickedSlots = [];
-    const satisfied = new Set();
     const pickedSet = new Set();
     const hasOrPicked = (x) => has(x) || cat.equivOf(x).some((e) => pickedSet.has(e));
-    let hssAdded = 0, convAdded = 0, bsciAdded = 0, trackAdded = 0;
+    let hssAdded = 0, convAdded = 0, bsciAdded = 0, trackAdded = 0, advAdded = 0, internAdded = 0;
+    const left = (gap, added) => Math.max(0, gap || 0) - added > 0;
     for (const cd of cands) {
       if (credits + cd.c.credits > cap) continue;
-      // skip if every need it serves is already satisfied by an earlier pick
-      const serves = unmet.filter((n) => cd.reasons.includes(n.why));
-      if (serves.length && serves.every((n) => needMet(n, hasOrPicked))) {
-        // still allow if it also fills a credit gap
-        if (!(cd.bucket === "track" && cred.t1 - trackAdded > 0)) continue;
+      const forced = force.has(cd.code);
+      const serves = cd.needs;
+      const isAdv = cd.bucket === "track" || cd.c.category === "Advanced";
+      // newly picked alternative of an exclusive need blocks the others
+      if (!forced && unmet.some((n) => n.exclusive && hitsNeed(n, cd.code) && needMet(n, hasOrPicked))) continue;
+      if (!forced) {
+        const openNeeds = serves.filter((n) => !needMet(n, hasOrPicked));
+        if (serves.length && !openNeeds.length) {
+          // every need it serves is already covered by an earlier pick — keep only as a credit filler
+          if (!(cd.bucket === "track" && (left(cred.t1, trackAdded) || left(advGap, advAdded)))) continue;
+        }
+        if (!serves.length) {
+          if (cd.bucket === "hss" && (!left(cred.hss, hssAdded) || hssAdded >= 6)) continue;
+          if (cd.bucket === "conv" && !left(cred.conv, convAdded) && !left(advGap, advAdded)) continue;
+          if (cd.bucket === "bsci" && !left(cred.bsci, bsciAdded)) continue;
+          if (cd.bucket === "track" && !left(Math.max(cred.t1 || 0, cred.t2 || 0), trackAdded) && !left(advGap, advAdded)) continue;
+          if (cd.bucket === "adv_other" && !left(advGap, advAdded)) continue;
+          if (cd.bucket === "intern" && !left(cred.intern, internAdded)) continue;
+        }
       }
-      if (cd.bucket === "hss" && !serves.length && hssAdded >= Math.max(0, cred.hss)) continue;
-      if (cd.bucket === "hss" && !serves.length && hssAdded >= 6) continue;
-      if (cd.bucket === "conv" && !serves.length && convAdded >= Math.max(0, cred.conv)) continue;
-      if (cd.bucket === "bsci" && !serves.length && bsciAdded >= Math.max(0, cred.bsci)) continue;
-      if (cd.bucket === "track" && !serves.length && trackAdded >= Math.max(0, Math.max(cred.t1 || 0, cred.t2 || 0))) continue;
       // choose a section without conflicts
       let section = null;
       const secs = cd.pred.sections || [];
@@ -410,13 +457,16 @@
       if (cd.bucket === "conv") convAdded += cd.c.credits;
       if (cd.bucket === "bsci") bsciAdded += cd.c.credits;
       if (cd.bucket === "track") trackAdded += cd.c.credits;
-      serves.forEach((n) => satisfied.add(n.why));
+      if (cd.bucket === "intern") internAdded += cd.c.credits;
+      if (isAdv) advAdded += cd.c.credits;
     }
     blocked.sort((a, b) => b.score - a.score);
-    return { picks, credits, eligible: cands, blocked, evaluation: ev, grade };
+    unlikely.sort((a, b) => b.score - a.score);
+    return { picks, credits, eligible: cands, blocked, unlikely, evaluation: ev, grade };
   }
 
   function roadmap(data, cat, profile, done, extra, start, maxTerms) {
+    start = start.label ? start : normalizeSemester({ ...start, rows: [] });
     const terms = [start, ...nextTerms(start.year, start.season, (maxTerms || 10) - 1, true)];
     const cur = new Set(done); const ex = { ...extra };
     const out = [];
@@ -427,7 +477,7 @@
       const grade = Math.floor(sem / 2) + 1;
       const r = planTerm(data, cat, profile, cur, ex, t, { grade, maxCredits: profile.maxCredits });
       out.push({ term: t, grade, picks: r.picks, credits: r.credits });
-      r.picks.forEach((p) => { cur.add(p.code); if (p.bucket === "ugrp") ex.ugrp = (+ex.ugrp || 0); });
+      r.picks.forEach((p) => cur.add(p.code));
       sem++;
       if (!r.picks.length) break;
     }

@@ -79,3 +79,50 @@ test("predictOffering: CSE202 only in Fall table -> unlikely in 2027 Spring", ()
   assert.equal(P.predictOffering(cat, "CSE202", term(2027, "fall")).status, "likely");
   assert.equal(P.predictOffering(cat, "CSE202", term(2026, "fall")).status, "confirmed");
 });
+
+test("planTerm: unlikely courses go to unlikely[], opts.force puts them back", () => {
+  const done = new Set(FIRST_YEAR);
+  const r = P.planTerm(data, cat, profile(), done, noExtra, S2027, {});
+  assert.ok(!r.picks.some((p) => p.code === "CSE201"));
+  assert.ok(r.unlikely.some((u) => u.code === "CSE201"));
+  const f = P.planTerm(data, cat, profile(), done, noExtra, S2027, { force: ["CSE201"] });
+  assert.ok(f.picks.some((p) => p.code === "CSE201"));
+});
+
+test("planTerm: UGRP not suggested once 6 cr are entered manually", () => {
+  const r = P.planTerm(data, cat, profile({ semestersDone: 4 }), new Set(FIRST_YEAR), { ...noExtra, ugrp: 6 }, S2027, { grade: 3 });
+  assert.ok(!r.picks.some((p) => p.bucket === "ugrp"));
+  assert.ok(!r.eligible.some((p) => p.bucket === "ugrp"));
+});
+
+test("predictOffering: curriculum-only EE302 uses the Semiconductor-dept season hint", () => {
+  assert.equal(P.predictOffering(cat, "EE302", S2027).status, "possible");
+  assert.equal(P.predictOffering(cat, "EE302", term(2027, "fall")).status, "unlikely");
+});
+
+for (const track of Object.keys(data.tracks)) {
+  test(`roadmap: ${track} graduates within 8 terms from scratch`, () => {
+    const r = P.roadmap(data, cat, profile({ semestersDone: 0, track }), new Set(), noExtra, term(2026, "spring"), 8);
+    const miss = r.final.credits.filter((c) => !c.met).map((c) => `${c.id} ${c.have}/${c.need}`)
+      .concat(r.final.needs.filter((n) => !n.met).map((n) => n.label));
+    assert.ok(r.final.graduated, miss.join("; "));
+    assert.ok(r.terms.length <= 8);
+    const seen = new Set();
+    for (const t of r.terms) {
+      assert.ok(t.credits <= 18);
+      for (const p of t.picks) { assert.ok(!seen.has(p.code), `${p.code} twice`); seen.add(p.code); }
+    }
+  });
+}
+
+test("AI Basics: CSE204 counts as basic engineering for 2024, track for 2025", () => {
+  const e24 = P.evaluate(data, cat, profile({ cohort: 2024 }), new Set(["CSE204"]), noExtra);
+  assert.equal(e24.totals.beng, 3); assert.equal(e24.totals.t1, 0);
+  const e25 = P.evaluate(data, cat, profile(), new Set(["CSE204"]), noExtra);
+  assert.equal(e25.totals.beng, 0); assert.equal(e25.totals.t1, 3);
+});
+
+test("roadmap: 2024 cohort CSE graduates within 8 terms", () => {
+  const r = P.roadmap(data, cat, profile({ cohort: 2024, semestersDone: 0 }), new Set(), noExtra, term(2026, "spring"), 8);
+  assert.ok(r.final.graduated, r.final.credits.filter((c) => !c.met).map((c) => `${c.id} ${c.have}/${c.need}`).join("; "));
+});
