@@ -172,7 +172,9 @@
     N.push({ group: "Basic Engineering", kind: "sets", label: "Engineering elective: Creative Mech. Design / Intro Chem. Eng. / Circuit Theory (Lecture+Lab)",
       sets: [["BE203"], ["BE204"], ["BE205", "BE206"]], why: "Basic Engineering — elective (choose 1)" });
     // HSS & English
-    anyOf("Humanities", "Academic Writing or Scientific Writing", ["HSS109a", "HSS301a"], "HSS — writing (mandatory)");
+    // Academic Writing is for Korean students; international (fall-intake) students take Scientific Writing
+    if (intakeOf(profile) === "fall") anyOf("Humanities", "Scientific Writing", ["HSS301a"], "HSS — writing (mandatory)");
+    else anyOf("Humanities", "Academic Writing or Scientific Writing", ["HSS109a", "HSS301a"], "HSS — writing (mandatory)");
     if (profile.cohort >= 2025) all("Humanities", ["HSS118", "HSS119", "HSS120"], "HSS — required for 2025+ entrants");
     all("English", ["GC101", "GC102"], "Global Communication — English (mandatory)");
     // Track requirements
@@ -211,6 +213,14 @@
     }
     for (const k of ["ugrp", "urp", "thesis", "intern", "startup"]) { t[k] += +extra[k] || 0; t.advanced += +extra[k] || 0; }
     t.basic += +extra.basicOther || 0; t.advanced += +extra.advOther || 0;
+    // FGLP (summer study abroad): 0-8 credits counted as HSS (basic), non-track/convergence or track (advanced)
+    const fg = extra.fglp || {};
+    const fgc = Math.max(0, Math.min(8, +fg.credits || 0));
+    if (fgc) {
+      if (fg.as === "track") { t.track += fgc; t.t1 += fgc; t.advanced += fgc; }
+      else if (fg.as === "conv") { t.conv += fgc; t.advanced += fgc; }
+      else { t.hss += fgc; t.basic += fgc; }
+    }
     t.t2 += Math.min(6, t.shared);
     t.urp = Math.min(t.urp, 4); t.thesis = Math.min(t.thesis, 2); t.startup = Math.min(t.startup, 6);
     t.total = t.basic + t.advanced;
@@ -408,6 +418,7 @@
       const c = cat.courses[code];
       if (has(code) || excluded.has(code)) continue;
       if (cat.canonicalOf && cat.canonicalOf(code) !== code) continue; // old alias of a current course
+      if (intakeOf(profile) === "fall" && cat.equivOf("HSS109a").includes(code)) continue; // Korean-only course
       if (c.pseudo && grade < 3) continue;
       const b = bucketOf(c, profile);
       if (["urp", "thesis"].includes(b)) continue; // planned manually
@@ -444,6 +455,10 @@
       }
       if (b === "bsci" && cred.bsci > 0 && !needsHit.length) { score += 12; reasons.push("Basic Science credits"); }
       if (b === "ugrp" && cred.ugrp > 0) { score += 70; reasons.push("UGRP research (6 cr required)"); }
+      if (intakeOf(profile) === "fall" && cat.equivOf("HSS301a").includes(code) && needsHit.length) {
+        if (has("UGRP1") || (+extra.ugrp || 0) >= 3) { score += 40; reasons.push("Scientific Writing fits with UGRP II"); }
+        else if (grade < 4) continue; // wait until UGRP I is done (year 4 fallback keeps graduation possible)
+      }
       if (b === "intern") { score += 40 + (grade >= 3 ? 20 : 0) + (seasonalTerm ? 60 : 0); reasons.push(seasonalTerm ? "Internship (1 cr required) — fits a summer/winter session" : "Internship (1 cr required)"); }
       if (b === "eng" && !needsHit.length) score -= 30;
       if ((b === "beng" || b === "beng_el") && !needsHit.length) score -= 20;
