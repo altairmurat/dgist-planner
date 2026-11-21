@@ -70,6 +70,8 @@
     };
     ["cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "target"].forEach((id) => $(id).addEventListener("change", onProfile));
     let tmr;
+    let stmr;
+    $("search").addEventListener("input", () => { clearTimeout(stmr); stmr = setTimeout(() => renderChecklist(new Set(parseDone(state.doneText).known)), 120); });
     $("doneInput").addEventListener("input", () => { clearTimeout(tmr); tmr = setTimeout(() => { state.doneText = $("doneInput").value; resetPlanEdits(); render(); }, 250); });
   }
   function resetPlanEdits() { state.added = []; state.removed = []; state.sections = {}; }
@@ -83,6 +85,7 @@
     const extra = {};
     const ev = P.evaluate(data, cat, profile, done, extra);
     renderDone(known, unknown, ev);
+    renderChecklist(done);
     renderProgress(ev);
 
     const term = terms.find((t) => t.id === state.target) || terms[0];
@@ -94,6 +97,32 @@
     $("doneInfo").innerHTML = `${known.length} course${known.length === 1 ? "" : "s"} recognised · ${ev.totals.total} cr` +
       (unknown.length ? ` · <span class="bad">unknown: ${unknown.map(esc).join(", ")}</span>` : "");
     $("doneChips").innerHTML = known.map((c) => { const x = course(c); return `<span class="chip" title="${esc(x ? x.title : "")}">${esc(c)}</span>`; }).join("");
+  }
+
+  /* searchable checklist grouped by area; ticking edits the paste box */
+  function renderChecklist(done) {
+    const has = P.makeHas(cat, done);
+    const q = $("search").value.trim().toLowerCase();
+    const list = Object.values(cat.courses).filter((c) => !c.pseudo && (!q || c.code.toLowerCase().includes(q) || (c.title || "").toLowerCase().includes(q)));
+    const groups = {};
+    list.forEach((c) => (groups[c.area || "Other"] = groups[c.area || "Other"] || []).push(c));
+    const order = Object.keys(groups).sort((a, b) => AREA_ORDER(a) - AREA_ORDER(b) || a.localeCompare(b));
+    $("checklist").innerHTML = order.map((g) => `<h3>${esc(g)}</h3>` + groups[g].sort((a, b) => a.code.localeCompare(b.code)).map((c) =>
+      `<label class="check"><input type="checkbox" data-tick="${esc(c.code)}" ${has(c.code) ? "checked" : ""}><span class="code">${esc(c.code)}</span><span>${esc(c.title)} <span class="muted">${c.credits}</span></span></label>`).join("")).join("")
+      || `<div class="muted small">No matches</div>`;
+  }
+  const AREAS = ["Mathematics", "Physics", "Chemistry", "Biology", "Computer Engineering", "Engineering Selection", "Writing·Reading", "English", "Major Advanced", "Track", "Non-Track/Convergence", "Internship"];
+  const AREA_ORDER = (a) => { const i = AREAS.indexOf(a); return i < 0 ? 99 : i; };
+  function toggleDone(code, on) {
+    let text = state.doneText;
+    if (on) text = text.trim() ? text.replace(/[\s,]*$/, "") + ", " + code : code;
+    else {
+      const eq = new Set(cat.equivOf(code).concat(code).map((c) => c.toLowerCase()));
+      const tokens = text.split(/[\s,;]+/).filter(Boolean).filter((t) => !eq.has(t.toLowerCase()));
+      text = tokens.join(", ");
+    }
+    state.doneText = text; $("doneInput").value = text;
+    resetPlanEdits(); render();
   }
 
   function renderProgress(ev) {
@@ -210,6 +239,8 @@
   document.addEventListener("change", (e) => {
     const code = e.target.getAttribute && e.target.getAttribute("data-sec");
     if (code) { state.sections[code] = e.target.value; render(); }
+    const tick = e.target.getAttribute && e.target.getAttribute("data-tick");
+    if (tick) toggleDone(tick, e.target.checked);
   });
   document.addEventListener("click", (e) => {
     const t = e.target.closest("button"); if (!t) return;
@@ -218,8 +249,19 @@
     if (add) { state.added = [...new Set([...state.added, add])]; state.removed = state.removed.filter((c) => c !== add); render(); }
   });
 
+  /* URL overrides for sharing/testing: ?done=BE101a,BS101&sem=2&cohort=2025&track=Physics&max=18 */
+  function fromUrl() {
+    const q = new URLSearchParams(location.search);
+    if (q.has("done")) state.doneText = q.get("done").split(",").join(", ");
+    if (q.has("sem")) state.profile.semestersDone = +q.get("sem") || 0;
+    if (q.has("cohort")) state.profile.cohort = +q.get("cohort") || state.profile.cohort;
+    if (q.has("track")) state.profile.track = q.get("track");
+    if (q.has("max")) state.profile.maxCredits = +q.get("max") || 18;
+  }
+
   /* ---------- boot ---------- */
   load();
+  fromUrl();
   fetch("../data/data.json").then((r) => { if (!r.ok) throw new Error(`data.json: HTTP ${r.status}`); return r.json(); }).then((d) => {
     data = d;
     cat = P.buildCatalog(data, data.semesters);

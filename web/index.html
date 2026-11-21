@@ -48,6 +48,10 @@
         <textarea id="doneInput" rows="6" placeholder="BE101a, BS101, BS102a, …"></textarea>
         <div id="doneInfo" class="small"></div>
         <div id="doneChips" class="chips"></div>
+        <label class="search-label">Find &amp; tick courses
+          <input id="search" type="search" placeholder="code or title, e.g. CSE2 or linear">
+        </label>
+        <div id="checklist" class="checklist"></div>
       </section>
     </aside>
 
@@ -70,10 +74,10 @@
           <span id="planCredits" class="badge"></span>
         </div>
         <div id="conflicts" class="conflicts" hidden></div>
-        <table class="picks">
+        <div class="table-wrap"><table class="picks">
           <thead><tr><th>Course</th><th>Cr</th><th>Availability</th><th>Section / time / room</th><th>Why</th><th></th></tr></thead>
           <tbody id="picks"></tbody>
-        </table>
+        </table></div>
         <div id="grid" class="grid"></div>
         <div class="lists">
           <details>
