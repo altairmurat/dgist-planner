@@ -1,0 +1,13 @@
+{
+  "name": "dgist-planner-e2e",
+  "private": true,
+  "description": "End-to-end modal tests for the DGIST Course Planner (agent-c)",
+  "scripts": {
+    "e2e": "playwright test",
+    "e2e:headed": "playwright test --headed",
+    "e2e:report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  }
+}
