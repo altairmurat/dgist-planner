@@ -26,7 +26,7 @@ ANTHROPIC_API_KEY in env or ~/.anthropic.env). The course catalog is the system 
 JSON schema, and actions are validated against the catalog before they are returned. No key -> 503 and the UI uses
 its offline fallback. Limits: 20 requests / 10 min per IP, 20 messages x 2000 chars.
 """
-import argparse, base64, json, os, secrets, sys, threading, time
+import argparse, base64, hashlib, json, os, secrets, sys, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -527,6 +527,12 @@ ASSIST_MODEL = "claude-opus-5-5"
 ASSIST_RATE = (20, 600)
 assist_hits = {}
 _assist = {"client": None, "system": None, "codes": None, "tracks": None}
+_assist_tls = threading.local()  # .model = the model being asked, for the error log line
+# identical questions (same catalog + student context + conversation) within 5 min reuse the answer: saves quota.
+# In memory only, keyed by a SHA-256 of the request; never written to disk or logged.
+ASSIST_CACHE_TTL = 300
+ASSIST_CACHE_MAX = 200
+_assist_cache = {}
 
 
 def _env_key(name, file):
@@ -559,7 +565,18 @@ GEMINI_SCHEMA = {  # Gemini responseSchema (OpenAPI subset) mirroring ASSIST_SCH
 }
 
 
-GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"]
+# newest first. Quotas are per model, so a 429 on one model falls through to the next like 404/500/503 do;
+# the lite models at the end have the largest free-tier quotas.
+GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview",
+                 "gemini-3.1-flash-lite", "gemini-flash-lite-latest"]
+GEMINI_FALLTHROUGH = (404, 429, 500, 503)
+GEMINI_TIMEOUT = 25      # seconds per model
+GEMINI_DEADLINE = 70     # seconds for the whole chain (the browser waits for us)
+
+
+def _alog(event, **fields):
+    """One-line assistant log: event + model / status / exception type only. Never message bodies or keys."""
+    sys.stderr.write("assistant %s %s\n" % (event, " ".join(f"{k}={v}" for k, v in fields.items())))
 
 
 def _ask_gemini(key, system, msgs):
@@ -570,28 +587,46 @@ def _ask_gemini(key, system, msgs):
         "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs],
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA, "maxOutputTokens": 4000},
     }
-    r = None
-    for model in models:  # newest first; overloaded (503/500) or retired (404) models fall through to the next
+    start, seen, r, model = time.time(), [], None, None
+    for model in models:
+        if time.time() - start > GEMINI_DEADLINE:
+            break
+        _assist_tls.model = model
         try:
             r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                           headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=60)
-        except httpx.HTTPError:
+                           headers={"x-goog-api-key": key, "Content-Type": "application/json"}, json=body, timeout=GEMINI_TIMEOUT)
+        except httpx.HTTPError as e:
+            _alog("fallthrough", model=model, error=type(e).__name__)
+            seen.append("net")
+            r = None
             continue
-        if r.status_code not in (404, 500, 503):
-            break
-    if r is None:
+        if r.status_code in GEMINI_FALLTHROUGH:
+            _alog("fallthrough", model=model, status=r.status_code)
+            seen.append(r.status_code)
+            r = None
+            continue
+        break
+    if r is None:  # every model was out (or the deadline hit)
+        if 429 in seen:
+            raise ApiError(429, "the AI service is busy, try again in a minute")
         raise ApiError(503, "could not reach the AI service")
-    if r.status_code == 429:
-        raise ApiError(429, "the AI service is busy, try again in a minute")
     if r.status_code in (401, 403):
+        _alog("error", model=model, status=r.status_code)
         raise ApiError(503, "assistant is not configured (bad API key)")
     if r.status_code >= 400:
+        _alog("error", model=model, status=r.status_code)
         raise ApiError(503, f"AI service error {r.status_code}")
-    d = r.json()
-    cand = (d.get("candidates") or [{}])[0]
-    if cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST") or not cand.get("content"):
+    try:
+        d = r.json()
+        cand = ((d.get("candidates") if isinstance(d, dict) else None) or [{}])[0]
+    except (ValueError, TypeError, IndexError, AttributeError) as e:
+        _alog("bad-response", model=model, error=type(e).__name__)
+        raise ApiError(503, "AI service sent a malformed answer")
+    content = cand.get("content") if isinstance(cand, dict) else None
+    if not isinstance(content, dict) or cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"):
         return None
-    return "".join(p.get("text", "") for p in cand["content"].get("parts", []))
+    parts = content.get("parts") if isinstance(content.get("parts"), list) else []
+    return "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
 
 
 def _anthropic_client():
@@ -673,7 +708,9 @@ ASSIST_SCHEMA = {
 
 def _clean_actions(raw):
     out = []
-    for a in raw or []:
+    for a in raw if isinstance(raw, list) else []:
+        if not isinstance(a, dict):  # the model sometimes returns plain strings here
+            continue
         t = a.get("type")
         if t in ("add", "remove"):
             code = str(a.get("code", "")).strip()
@@ -692,7 +729,37 @@ def _clean_actions(raw):
     return out[:20]
 
 
+def _parse_answer(text):
+    """Model text -> {reply, actions}. Tolerates non-JSON, JSON that is not an object, and bad action items."""
+    try:
+        out = json.loads(text)
+    except ValueError:
+        return {"reply": text[:2000] or "Sorry, something went wrong.", "actions": []}
+    if not isinstance(out, dict):
+        return {"reply": (text if isinstance(out, list) else str(out))[:2000] or "Sorry, something went wrong.", "actions": []}
+    return {"reply": str(out.get("reply", ""))[:4000], "actions": _clean_actions(out.get("actions"))}
+
+
+def _strs(x, n, size=40):
+    return [str(c)[:size] for c in x][:n] if isinstance(x, list) else []
+
+
 def api_assistant(body, ip):
+    _assist_tls.model = None
+    try:
+        return _assistant(body, ip)
+    except ApiError as e:
+        if e.status >= 500 or e.status == 429:
+            _alog("reply", status=e.status, model=_assist_tls.model or "-")
+        raise
+    except Exception as e:  # log what broke (type + model only), answer like any other AI failure
+        _alog("crash", error=type(e).__name__, model=_assist_tls.model or "-")
+        raise ApiError(503, f"AI service error ({type(e).__name__})")
+
+
+def _assistant(body, ip):
+    if not isinstance(body, dict):
+        raise ApiError(400, "bad request")
     now = time.time()
     with lock:
         hits = [t for t in assist_hits.get(ip, []) if now - t < ASSIST_RATE[1]]
@@ -701,32 +768,47 @@ def api_assistant(body, ip):
             raise ApiError(429, "too many assistant requests, try again in a few minutes")
         hits.append(now)
         assist_hits[ip] = hits
-    msgs = [m for m in (body.get("messages") or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")][-20:]
+    raw = body.get("messages") if isinstance(body.get("messages"), list) else []
+    msgs = [m for m in raw if isinstance(m, dict) and m.get("role") in ("user", "assistant")][-20:]
     msgs = [{"role": m["role"], "content": str(m.get("content", ""))[:2000]} for m in msgs if str(m.get("content", "")).strip()]
     while msgs and msgs[0]["role"] != "user":
         msgs.pop(0)
     if not msgs or msgs[-1]["role"] != "user":
         raise ApiError(400, "the last message must be from the user")
-    ctx = body.get("context") or {}
-    prof = ctx.get("profile") or {}
+    ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
+    prof = ctx.get("profile") if isinstance(ctx.get("profile"), dict) else {}
     context_text = json.dumps({
-        "profile": {k: prof.get(k) for k in ("cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "intake", "seasonal")},
-        "completed": [str(c) for c in (ctx.get("done") or [])][:200],
+        "profile": {k: prof.get(k) if isinstance(prof.get(k), (str, int, float, bool, type(None))) else None
+                    for k in ("cohort", "semestersDone", "track", "track2", "track2Mode", "maxCredits", "intake", "seasonal")},
+        "completed": _strs(ctx.get("done"), 200),
         "target_term": str(ctx.get("target", ""))[:40],
-        "current_plan": [str(c) for c in (ctx.get("plan") or [])][:30],
+        "current_plan": _strs(ctx.get("plan"), 30),
     }, ensure_ascii=False, sort_keys=True)
     # volatile student context goes into the last user turn, after the cached catalog prefix
     msgs[-1] = {"role": "user", "content": f"<student_context>{context_text}</student_context>\n\n{msgs[-1]['content']}"}
+    system = _assist_catalog()
+    ckey = hashlib.sha256(json.dumps([system, msgs], ensure_ascii=False).encode()).hexdigest()
+    with lock:
+        for k in [k for k, (t, _) in _assist_cache.items() if now - t > ASSIST_CACHE_TTL]:
+            del _assist_cache[k]
+        hit = _assist_cache.get(ckey)
+    if hit:
+        return hit[1]
+    out = _ask_model(system, msgs)
+    with lock:
+        if len(_assist_cache) >= ASSIST_CACHE_MAX:
+            del _assist_cache[min(_assist_cache, key=lambda k: _assist_cache[k][0])]
+        _assist_cache[ckey] = (time.time(), out)
+    return out
+
+
+def _ask_model(system, msgs):
     gkey = _env_key("GEMINI_API_KEY", "~/.gemini.env")
     if gkey:
-        text = _ask_gemini(gkey, _assist_catalog(), msgs)
+        text = _ask_gemini(gkey, system, msgs)
         if text is None:
             return {"reply": "Sorry, I can't help with that. Ask me about courses, requirements or your plan.", "actions": []}
-        try:
-            out = json.loads(text)
-        except ValueError:
-            return {"reply": text[:2000] or "Sorry, something went wrong.", "actions": []}
-        return {"reply": str(out.get("reply", ""))[:4000], "actions": _clean_actions(out.get("actions"))}
+        return _parse_answer(text)
     import anthropic
     client = _anthropic_client()
     try:
