@@ -12,7 +12,8 @@ Security model
 - Credentials only live in memory for the duration of one login, are never logged or stored, and the session
   object is dropped after success, failure, 3 wrong codes or 5 minutes.
 - POSTs must come from an allowed Origin (same host); responses are Cache-Control: no-store.
-- At most 5 login starts per client IP per 10 minutes (protects the DGIST account from lockout).
+- At most 5 *failed* DGIST logins per client IP per 10 minutes (protects the DGIST account from lockout);
+  malformed requests and successful logins are not counted.
   Behind a tunnel/reverse proxy run with --behind-proxy so the real client IP comes from CF-Connecting-IP /
   X-Forwarded-For (only trusted when the TCP peer is localhost).
 - Only web/, engine/ and data/*.json are served; everything else (.git, scripts/, bus/ logs) is 404.
@@ -87,15 +88,17 @@ def gc():
 
 
 def rate_ok(ip):
+    """True while this IP has fewer than RATE_MAX *failed* DGIST logins in the window."""
     now = time.time()
     with lock:
         lst = [t for t in starts.get(ip, []) if now - t < RATE_WINDOW]
-        if len(lst) >= RATE_MAX:
-            starts[ip] = lst
-            return False
-        lst.append(now)
         starts[ip] = lst
-        return True
+        return len(lst) < RATE_MAX
+
+
+def note_failure(ip):
+    with lock:
+        starts.setdefault(ip, []).append(time.time())
 
 
 def start_current(user, pwd):
@@ -151,8 +154,8 @@ def finish(portal, box=None):
 
 
 def api_start(body, ip):
-    if not rate_ok(ip):
-        raise ApiError(429, "too many login attempts, wait 10 minutes (protects your DGIST account from lockout)")
+    if not rate_ok(ip):  # only failed DGIST logins count (that is what locks the account), not typos or successes
+        raise ApiError(429, "too many failed logins, wait 10 minutes (protects your DGIST account from lockout)")
     d = decrypt(body.get("enc") or {})
     user, pwd = str(d.get("user", "")).strip(), str(d.get("pass", ""))
     via = "sms" if d.get("via") == "sms" else "email"
@@ -163,7 +166,11 @@ def api_start(body, ip):
     portal = ft.Portal()
     box = None
     try:
-        portal.login(user, pwd)
+        try:
+            portal.login(user, pwd)
+        except ft.AuthError:
+            note_failure(ip)
+            raise
         box = start_current(user, pwd)  # sugang needs the same password; start it before it is dropped
         since = portal.request_code(via)
         if d.get("gmailUser") and d.get("gmailPass"):  # automatic: read the code from Gmail
