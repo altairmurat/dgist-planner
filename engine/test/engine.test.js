@@ -207,3 +207,30 @@ test("seasonal: planTerm for a summer session respects the 6-credit cap", () => 
   assert.ok(r.credits <= 6, String(r.credits));
   assert.ok(r.picks.every((x) => ["confirmed", "likely", "possible"].includes(x.pred.status)));
 });
+
+test("writing: international (fall intake) students need Scientific Writing, never Academic Writing", () => {
+  const intl = profile({ intake: "fall", semestersDone: 2 });
+  const ev = P.evaluate(data, cat, intl, new Set(["HSS109a"]), noExtra);
+  const w = ev.needs.find((n) => n.why === "HSS — writing (mandatory)");
+  assert.deepEqual(w.any, ["HSS301a"]);
+  assert.equal(w.met, false, "Academic Writing does not satisfy it for internationals");
+  const r = P.planTerm(data, cat, intl, new Set(FIRST_YEAR), noExtra, term(2026, "fall"), {});
+  assert.ok(!r.eligible.some((e) => e.code === "HSS109a"));
+  const kr = P.evaluate(data, cat, profile(), new Set(["HSS109a"]), noExtra);
+  assert.ok(kr.needs.find((n) => n.why === "HSS — writing (mandatory)").met);
+  const rm = P.roadmap(data, cat, profile({ intake: "fall", cohort: 2025, semestersDone: 0 }), new Set(), noExtra, P.nextTermFor(profile({ intake: "fall", cohort: 2025, semestersDone: 0 })), 8);
+  const sw = rm.terms.findIndex((t) => t.picks.some((p) => p.code === "HSS301a"));
+  const u1 = rm.terms.findIndex((t) => t.picks.some((p) => p.code === "UGRP1"));
+  assert.ok(sw >= 0 && u1 >= 0 && sw > u1, `Scientific Writing (${sw}) after UGRP I (${u1})`);
+  assert.ok(rm.final.graduated);
+});
+
+test("FGLP: extra.fglp credits count in the chosen bucket (max 8)", () => {
+  const base = P.evaluate(data, cat, profile(), new Set(), noExtra).totals;
+  const hss = P.evaluate(data, cat, profile(), new Set(), { ...noExtra, fglp: { credits: 6, as: "hss" } }).totals;
+  assert.equal(hss.hss - base.hss, 6); assert.equal(hss.basic - base.basic, 6);
+  const conv = P.evaluate(data, cat, profile(), new Set(), { ...noExtra, fglp: { credits: 6, as: "conv" } }).totals;
+  assert.equal(conv.conv, 6); assert.equal(conv.advanced, 6);
+  const tr = P.evaluate(data, cat, profile(), new Set(), { ...noExtra, fglp: { credits: 20, as: "track" } }).totals;
+  assert.equal(tr.t1, 8); assert.equal(tr.total, 8);
+});
