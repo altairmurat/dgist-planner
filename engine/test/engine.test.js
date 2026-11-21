@@ -234,3 +234,24 @@ test("FGLP: extra.fglp credits count in the chosen bucket (max 8)", () => {
   const tr = P.evaluate(data, cat, profile(), new Set(), { ...noExtra, fglp: { credits: 20, as: "track" } }).totals;
   assert.equal(tr.t1, 8); assert.equal(tr.total, 8);
 });
+
+test("credit lines: required courses keep a line open (left/counted), Gen Chem II mandatory for 2025+", () => {
+  // lots of science credits, but no chemistry at all
+  const done = new Set(["BS101", "BS102a", "BS120a", "BS103a", "BS104a", "BS105a", "BS106a", "BS114", "BS115", "BS116", "BS117", "BS203a", "BS201b"]);
+  const ev = P.evaluate(data, cat, profile(), done, noExtra);
+  const chem = ev.needs.filter((n) => n.group === "Chemistry").map((n) => n.any[0]);
+  assert.deepEqual(chem, ["BS118", "BS119", "BS113"]);
+  const bs = ev.credits.find((c) => c.id === "bsci");
+  assert.ok(bs.have >= 27, `science credits ${bs.have}`);
+  assert.equal(bs.mandatoryLeft, 7);            // Gen Chem I (3) + II (3) + Lab I (1)
+  assert.equal(bs.left, 7); assert.equal(bs.counted, 20); assert.equal(bs.met, false);
+  // 2024 entrants keep the old rule (Chem I + lab)
+  const old = P.evaluate(data, cat, profile({ cohort: 2024 }), done, noExtra);
+  assert.deepEqual(old.needs.filter((n) => n.group === "Chemistry").map((n) => n.any[0]), ["BS118", "BS113"]);
+  // track lines only count their own track's required courses, not the other track's or track-basic prereqs
+  const two = P.evaluate(data, cat, profile({ track2: "Electronics Engineering", track2Mode: "major" }), new Set(["CSE201", "CSE202", "BE201"]), noExtra);
+  const t1 = two.credits.find((c) => c.id === "t1"), t2 = two.credits.find((c) => c.id === "t2");
+  assert.equal(t1.left, Math.max(27 - t1.have, t1.mandatoryLeft));
+  assert.ok(t2.mandatoryLeft <= 12, `EE line must not include CSE courses (${t2.mandatoryLeft})`);
+  assert.equal(t2.counted + t2.left, t2.need);
+});

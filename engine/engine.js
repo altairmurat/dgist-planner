@@ -164,7 +164,9 @@
     anyOf("Math", "One of: Engineering Math II / Linear Algebra / Prob & Stats with R", ["BS201b", "BS203a", "BS202a"], "Basic Science — Math (choose 1)");
     all("Physics", ["BS103a"], "Basic Science — Physics (mandatory)");
     anyOf("Physics", "General Physics Lab I or II", ["BS104a", "BS106a"], "Basic Science — Physics lab");
-    all("Chemistry", ["BS118", "BS113"], "Basic Science — Chemistry (mandatory)");
+    // General Chemistry II is mandatory for 2025+ entrants (confirmed by a 2025 CSE student; the Track Guide in
+    // build_data.py lists it only as a Chemistry/MSE track requirement)
+    all("Chemistry", profile.cohort >= 2025 ? ["BS118", "BS119", "BS113"] : ["BS118", "BS113"], "Basic Science — Chemistry (mandatory)");
     N.push({ group: "Life Science", kind: "any", label: "General Biology I or Introduction to Biology", any: ["BS116", "BS114"], why: "Basic Science — Life Science", exclusive: true });
     all("Life Science", ["BS115"], "Basic Science — Life Science lab");
     // Basic engineering
@@ -258,7 +260,32 @@
     const has = makeHas(cat, done);
     const needs = needsFor(data, cat, profile).map((n) => ({ ...n, met: needMet(n, has) }));
     const totals = creditTotals(cat, profile, done, extra);
-    const credits = creditNeeds(profile).map((c) => ({ ...c, have: totals[c.id], met: totals[c.id] >= c.need }));
+    // A credit line is closed only when it has the credits AND its required courses are passed: surplus credits
+    // (e.g. extra physics) can't stand in for a missing required course. left = max(credits short, credits of
+    // unmet required courses of that line); counted = need - left. UI shows these, never raw "have".
+    const crOf = (code) => { const c = cat.courses[code] || cat.courses[cat.equivOf(code).find((e) => cat.courses[e])]; return c && c.credits ? c.credits : 3; };
+    const needCr = (n) => n.kind === "any" ? Math.min(...n.any.map(crOf))
+      : n.kind === "sets" ? Math.min(...n.sets.map((s) => s.reduce((a, x) => a + crOf(x), 0)))
+      : n.kind === "nOf" ? n.of.map(crOf).sort((a, b) => a - b).slice(0, n.n).reduce((a, b) => a + b, 0) : 0;
+    const lineNeeds = (c) => {
+      const plain = (groups) => needs.filter((n) => !n.track && groups.includes(n.group));
+      switch (c.id) {
+        case "bsci": return plain(["Math", "Physics", "Chemistry", "Life Science"]);
+        case "beng": return plain(["Basic Engineering"]).filter((n) => !/elective/i.test(n.why || ""));
+        case "beng_el": return plain(["Basic Engineering"]).filter((n) => /elective/i.test(n.why || ""));
+        case "hss": return plain(["Humanities"]);
+        case "eng": return plain(["English"]);
+        case "t1": return needs.filter((n) => n.track === profile.track && !n.trackBasic);
+        case "t2": return needs.filter((n) => n.track === profile.track2 && !n.trackBasic);
+        default: return [];
+      }
+    };
+    const credits = creditNeeds(profile).map((c) => {
+      const have = totals[c.id];
+      const mandatoryLeft = lineNeeds(c).filter((n) => !n.met).reduce((s, n) => s + needCr(n), 0);
+      const left = c.group === "Totals" ? Math.max(0, c.need - have) : Math.max(0, c.need - have, mandatoryLeft);
+      return { ...c, have, left, counted: c.need - left, mandatoryLeft, met: left === 0 };
+    });
     const graduated = needs.every((n) => n.met) && credits.every((c) => c.met);
     return { needs, credits, totals, graduated };
   }

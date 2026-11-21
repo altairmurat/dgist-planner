@@ -186,10 +186,11 @@
     $("gradBadge").textContent = ev.graduated ? "Ready to graduate" : `${ev.totals.total} / 130 cr`;
     $("gradBadge").className = "badge " + (ev.graduated ? "ok" : "");
     $("credits").innerHTML = ev.credits.map((c) => {
-      const pct = Math.min(100, Math.round((c.have / c.need) * 100));
+      const got = c.counted != null ? c.counted : Math.min(c.have, c.need);   // engine: credits that actually count (required courses enforced)
+      const pct = Math.min(100, Math.round((got / c.need) * 100));
       const total = c.group === "Totals";
       return `<div class="bar ${c.met ? "met" : ""} ${total ? "total" : ""}">
-        <div class="bar-label"><span>${esc(c.label)}</span><span class="num">${c.have} / ${c.need}</span></div>
+        <div class="bar-label"><span>${esc(c.label)}</span><span class="num">${got} / ${c.need}${c.mandatoryLeft && c.have >= c.need ? " · required course missing" : ""}</span></div>
         <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
     }).join("");
     const groups = {};
