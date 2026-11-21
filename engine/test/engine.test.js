@@ -255,3 +255,24 @@ test("credit lines: required courses keep a line open (left/counted), Gen Chem I
   assert.ok(t2.mandatoryLeft <= 12, `EE line must not include CSE courses (${t2.mandatoryLeft})`);
   assert.equal(t2.counted + t2.left, t2.need);
 });
+
+test("i18n: Planner.setLang('ko') localizes display strings, ids stay English", () => {
+  try {
+    P.setLang("ko");
+    const cat2 = P.buildCatalog(data, data.semesters);
+    const ev = P.evaluate(data, cat2, profile(), new Set(FIRST_YEAR), noExtra);
+    const w = ev.needs.find((n) => n.why === "HSS — writing (mandatory)");
+    assert.equal(w.whyText, "인문사회 — 글쓰기 (필수)", "why stays the English id, whyText is Korean");
+    assert.ok(ev.credits.find((c) => c.id === "total").label === "졸업 학점 합계");
+    assert.ok(ev.credits.find((c) => c.id === "t1").label.startsWith("트랙: 컴퓨터공학"));
+    const core = ev.needs.find((n) => n.any && n.any[0] === "CSE203" && n.core);
+    assert.equal(core.label, "자료구조", "course titles in Korean");
+    const r = P.planTerm(data, cat2, profile(), new Set(FIRST_YEAR), noExtra, S2027, {});
+    assert.ok(r.picks.some((p) => p.reasons.some((x) => /[가-힣]/.test(x))), "reasons in Korean");
+    const pr = P.predictOffering(cat2, "CSE203", S2027);
+    assert.equal(pr.status, "likely"); assert.match(pr.history, /봄학기/);
+    assert.equal(P.statusLabel("likely"), "개설 유력");
+    assert.equal(P.courseTitle(cat2.courses.CSE203), "자료구조");
+  } finally { P.setLang("en"); }
+  assert.equal(P.evaluate(data, cat, profile(), new Set(), noExtra).credits.find((c) => c.id === "total").label, "Graduation total");
+});
