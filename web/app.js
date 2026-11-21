@@ -68,6 +68,12 @@
     $("target").innerHTML = terms.map((t) => `<option value="${t.id}">${t.label}${t.season === "summer" || t.season === "winter" ? " session" : ""}${loaded.has(t.id) ? " (timetable)" : ""}</option>`).join("");
     if (state.target) $("target").value = state.target;
   }
+  /* manually entered credits outside the timetable (engine contract: extra.fglp = {credits 0-8, as hss|conv|track}) */
+  function extraFromState() {
+    const f = state.fglp || {};
+    const credits = Math.max(0, Math.min(8, +f.credits || 0));
+    return credits ? { fglp: { credits, as: ["hss", "conv", "track"].includes(f.as) ? f.as : "hss" } } : {};
+  }
   function initForm() {
     $("cohort").innerHTML = [2023, 2024, 2025, 2026].map((y) => `<option>${y}</option>`).join("");
     const tracks = Object.keys(data.tracks);
@@ -83,6 +89,12 @@
     $("cohort").value = p.cohort; $("semestersDone").value = p.semestersDone; $("track").value = p.track;
     $("track2").value = p.track2; $("track2Mode").value = p.track2Mode; $("maxCredits").value = p.maxCredits;
     $("target").value = state.target; $("doneInput").value = state.doneText;
+    if ($("fglpCredits")) {
+      const f = state.fglp || {};
+      $("fglpCredits").value = +f.credits || 0; $("fglpAs").value = f.as || "hss";
+      const onFglp = () => { state.fglp = { credits: Math.max(0, Math.min(8, +$("fglpCredits").value || 0)), as: $("fglpAs").value }; resetPlanEdits(); render(); };
+      $("fglpCredits").addEventListener("change", onFglp); $("fglpAs").addEventListener("change", onFglp);
+    }
 
     const onProfile = () => {
       const prev = state.profile;
@@ -115,7 +127,7 @@
     const profile = state.profile;
     const { known, unknown } = parseDone(state.doneText);
     const done = new Set(known);
-    const extra = {};
+    const extra = extraFromState();
     const ev = P.evaluate(data, cat, profile, done, extra);
     renderDone(known, unknown, ev);
     renderChecklist(done);

@@ -1003,3 +1003,9 @@ body { background: var(--bg); }
 
 /* modal content swaps must not replay entrance animations */
 .wiz-body, .opt-extra { animation: none !important; }
+
+.program-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(120px, 160px) minmax(180px, 240px); gap: 18px; align-items: end; }
+.program-row label { margin: 0; }
+.program-text b { display: block; font-size: var(--fs-md); }
+.program-text small { display: block; font-size: var(--fs-sm); color: var(--muted); margin-top: 2px; }
+@media (max-width: 760px) { .program-row { grid-template-columns: 1fr 1fr; } .program-text { grid-column: 1 / -1; } }

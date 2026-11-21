@@ -221,6 +221,23 @@
           </section>
 
           <section class="card">
+            <div class="section-head"><div><h2>Programs</h2><p class="lead">Credits earned outside the regular timetable.</p></div></div>
+            <div class="program-row">
+              <div class="program-text"><b>FGLP</b><small>Summer study at a partner university abroad (1st and 2nd year). Usually 6–8 credits. Ask the International Affairs Team how yours are recognized.</small></div>
+              <label class="field">Credits
+                <input id="fglpCredits" type="number" min="0" max="8" step="1" value="0">
+              </label>
+              <label class="field">Count them as
+                <select id="fglpAs">
+                  <option value="hss">Humanities (HSS)</option>
+                  <option value="conv">Non-track / convergence</option>
+                  <option value="track">Major (track)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <section class="card">
             <div class="section-head"><div><h2>Appearance</h2></div></div>
             <div class="seg-cards" id="themeCards">
               <button type="button" class="seg-card" data-theme-set="system"><span>🖥️</span><b>System</b><small>Follow your device</small></button>
