@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DGIST Course Planner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>DGIST Course Planner</h1>
+    <span id="dataInfo" class="muted"></span>
+  </header>
+
+  <div class="layout">
+    <aside class="side">
+      <section class="card">
+        <h2>Profile</h2>
+        <label>Enrollment year
+          <select id="cohort"></select>
+        </label>
+        <label>Semesters completed
+          <input id="semestersDone" type="number" min="0" max="12" step="1">
+        </label>
+        <label>Track
+          <select id="track"></select>
+        </label>
+        <label>2nd track
+          <select id="track2"></select>
+        </label>
+        <label>2nd track mode
+          <select id="track2Mode">
+            <option value="none">none</option>
+            <option value="major">2nd major</option>
+            <option value="minor">minor</option>
+          </select>
+        </label>
+        <label>Max credits per term
+          <input id="maxCredits" type="number" min="12" max="21" step="1">
+        </label>
+        <label>Plan for term
+          <select id="target"></select>
+        </label>
+      </section>
+
+      <section class="card">
+        <h2>Completed courses</h2>
+        <textarea id="doneInput" rows="6" placeholder="BE101a, BS101, BS102a, …"></textarea>
+        <div id="doneInfo" class="small"></div>
+        <div id="doneChips" class="chips"></div>
+        <label class="search-label">Find &amp; tick courses
+          <input id="search" type="search" placeholder="code or title, e.g. CSE2 or linear">
+        </label>
+        <div id="checklist" class="checklist"></div>
+      </section>
+    </aside>
+
+    <main class="main">
+      <section class="card">
+        <div class="row-between">
+          <h2>Graduation progress</h2>
+          <span id="gradBadge" class="badge"></span>
+        </div>
+        <div id="credits" class="bars"></div>
+        <details id="needsBox" open>
+          <summary>Required courses <span id="needsCount" class="muted"></span></summary>
+          <div id="needs" class="needs"></div>
+        </details>
+      </section>
+
+      <section class="card">
+        <div class="row-between">
+          <h2>Next term: <span id="termLabel"></span></h2>
+          <span id="planCredits" class="badge"></span>
+        </div>
+        <div id="conflicts" class="conflicts" hidden></div>
+        <div class="table-wrap"><table class="picks">
+          <thead><tr><th>Course</th><th>Cr</th><th>Availability</th><th>Section / time / room</th><th>Why</th><th></th></tr></thead>
+          <tbody id="picks"></tbody>
+        </table></div>
+        <div id="grid" class="grid"></div>
+        <div class="lists">
+          <details>
+            <summary>Add a course <span id="eligCount" class="muted"></span></summary>
+            <div id="eligible" class="mini-list"></div>
+          </details>
+          <details>
+            <summary>Blocked by prerequisites <span id="blockedCount" class="muted"></span></summary>
+            <div id="blocked" class="mini-list"></div>
+          </details>
+          <details>
+            <summary>Useful but unlikely this term <span id="unlikelyCount" class="muted"></span></summary>
+            <div id="unlikely" class="mini-list"></div>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="../engine/engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
