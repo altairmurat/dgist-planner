@@ -92,7 +92,7 @@
   function drawRegularity(c) {
     const q = ui.course.toLowerCase();
     const rows = Object.values(c.cat.courses)
-      .filter((x) => !x.pseudo && Object.keys(x.offerings || {}).length)
+      .filter((x) => !x.pseudo && Object.keys(x.offerings || {}).length && !(c.cat.canonicalOf && c.cat.canonicalOf(x.code) !== x.code))
       .filter((x) => !q || x.code.toLowerCase().includes(q) || (x.title || "").toLowerCase().includes(q))
       .sort((a, b) => a.code.localeCompare(b.code));
     const shown = rows.slice(0, 80);

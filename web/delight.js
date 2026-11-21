@@ -208,7 +208,7 @@
       { kind: "cmd", id: "theme", ic: "🌓", label: "Switch theme" },
       { kind: "cmd", id: "std", ic: "📋", label: "Fill standard plan up to my semester" },
     ];
-    const courses = Object.values(c.cat.courses).filter((x) => !x.pseudo);
+    const courses = Object.values(c.cat.courses).filter((x) => !x.pseudo && !(c.cat.canonicalOf && c.cat.canonicalOf(x.code) !== x.code));
     if (!q) {
       items.push(...cmds.slice(0, 6));
       const plan = [...document.querySelectorAll("#picks [data-remove]")].map((b) => b.dataset.remove);
