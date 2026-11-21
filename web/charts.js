@@ -73,7 +73,7 @@
     //   left(c)  = max(credits short, credits of its unmet mandatory courses)  (surplus credits can't replace a required course)
     //   done(c)  = need − left  (what actually counts toward the line)
     const mandLeft = (c) => openNeeds(ev, c).reduce((s, n) => s + Math.min(...(n.any || n.all || []).map((code) => ((d.cat.courses[code] || {}).credits) || 3), 3), 0);
-    const leftOf = (c) => c.synthetic ? c.need : Math.max(0, c.need - c.have, mandLeft(c));
+    const leftOf = (c) => c.synthetic ? c.need : c.left != null ? c.left : Math.max(0, c.need - c.have, mandLeft(c)); // engine's left = single source of truth
     const doneOf = (c) => Math.max(0, c.need - leftOf(c));
     const total = ev.credits.find((c) => c.label === "Graduation total") || { have: ev.totals.total, need: 130 };
     const sumLeft = lines.reduce((s, c) => s + leftOf(c), 0);
