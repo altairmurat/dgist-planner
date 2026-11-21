@@ -1,16 +1,40 @@
 """Builds data.json for the DGIST course planner.
 
-Inputs: two OfferedCourses .xls files (Fall 2026 and Spring 2026) + curriculum knowledge
+Usage: uv run --with xlrd python3 scripts/build_data.py [data_dir] [out.json]
+  (defaults: data/ and data/data.json)
+
+Inputs: every data/<year>-<season>_*.xls OfferedCourses export + curriculum knowledge
 hand-transcribed from 20260707_School_of_Undergraduate_Studies_Curriculum.pdf and
 Track_Curriculum_Guide_250407.pdf.
 """
-import sys, json, re, xlrd
+import sys, json, re, os, glob, xlrd
 
-SEMESTER_FILES = [
-    # (id, label, season, path)
-    ("2026-1", "2026 Spring", "spring", sys.argv[2]),
-    ("2026-2", "2026 Fall", "fall", sys.argv[1]),
-]
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "data")
+OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(DATA_DIR, "data.json")
+SEASONS = {"spring": (1, "Spring"), "summer": (2, "Summer"), "fall": (3, "Fall"), "winter": (4, "Winter")}
+FILE_RE = re.compile(r"^(\d{4})-(spring|summer|fall|winter)_.*\.xlsx?$", re.I)
+
+
+def find_semester_files():
+    """(id, label, season, path) for every <year>-<season>_*.xls in DATA_DIR, oldest first."""
+    found = {}
+    for path in glob.glob(os.path.join(DATA_DIR, "*.xls*")):
+        m = FILE_RE.match(os.path.basename(path))
+        if not m:
+            continue
+        year, season = int(m.group(1)), m.group(2).lower()
+        n, name = SEASONS[season]
+        sid = f"{year}-{season}"
+        if sid in found:
+            sys.exit(f"two files for {year} {season}: {found[sid][3]} and {path}")
+        found[sid] = (sid, f"{year} {name}", season, path)
+    return [found[k] for k in sorted(found, key=lambda k: (int(k[:4]), SEASONS[k[5:]][0]))]
+
+
+SEMESTER_FILES = find_semester_files()
+if not SEMESTER_FILES:
+    sys.exit(f"no <year>-<season>_*.xls files in {DATA_DIR}")
 
 DAY_RE = re.compile(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(\d\d:\d\d)-(\d\d:\d\d)\(([^)]*)\)")
 CODE_RE = re.compile(r"\(([A-Z]{2,5}\d{3}[a-z]?)\)")
@@ -51,9 +75,12 @@ def parse_tracks(s):
 
 def load_semester(path):
     sh = xlrd.open_workbook(path).sheet_by_index(0)
-    hdr = [str(h).strip() for h in sh.row_values(2)]
+    hi = next((r for r in range(min(sh.nrows, 20)) if "Course Number" in [str(h).strip() for h in sh.row_values(r)]), None)
+    if hi is None:
+        sys.exit(f"{path}: no 'Course Number' header row")
+    hdr = [str(h).strip() for h in sh.row_values(hi)]
     rows = []
-    for r in range(3, sh.nrows):
+    for r in range(hi + 1, sh.nrows):
         v = dict(zip(hdr, [str(x).strip() for x in sh.row_values(r)]))
         if not v.get("Course Number"):
             continue
@@ -246,7 +273,7 @@ TRACKS = {
 data = {
     "generated": "2026-11-21",
     "sources": [
-        "OfferedCourses.xls (2026 Fall) and OfferedCourses_1.xls (2026 Spring) from welcome.dgist.ac.kr",
+        *[f"{os.path.basename(f[3])} ({f[1]}) from welcome.dgist.ac.kr" for f in SEMESTER_FILES],
         "School of Undergraduate Studies Curriculum (2026.07.07)",
         "Track Curriculum Guide (2025.04.07)",
     ],
@@ -262,8 +289,10 @@ data = {
     "tracks": TRACKS,
 }
 
-json.dump(data, open(sys.argv[3], "w"), ensure_ascii=False, separators=(",", ":"))
-print("sections:", [len(s["rows"]) for s in semesters])
+with open(OUT, "w") as f:
+    json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+print("wrote", OUT)
+print("sections:", [(s["label"], len(s["rows"])) for s in semesters])
 codes = set(r["code"] for s in semesters for r in s["rows"]) | set(c[0] for c in CURRICULUM_ONLY)
 missing = sorted({c for t in TRACKS.values() for k in ("major", "minor") for c in t[k].get("all", []) + t[k].get("of", []) + t[k].get("oneOf", [])} - codes)
 print("track-required codes missing from catalog:", missing)
