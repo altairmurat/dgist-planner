@@ -340,6 +340,148 @@ def taken_courses(records):
     return {"terms": out, "done": done, "failed": failed, "inProgress": [c for c in progress if c not in seen], "semestersDone": regular}
 
 
+# ---- sugang.dgist.ac.kr: courses registered in the running semester ------------------
+# The portal (stud list1.do) only lists semesters that already have grades, so the current
+# semester comes from the course-registration site. ID/password only, no 2FA.
+# Login flow + listDown.do params verified earlier (b642a0e, from dgist-sdk services/sugang.py).
+SUGANG = "https://sugang.dgist.ac.kr"
+TERM_CODE = {"spring": "CMN17.10", "summer": "CMN17.11", "fall": "CMN17.20", "winter": "CMN17.21"}
+SUGANG_ORGN, SUGANG_CORS, SUGANG_CURI_SHYY = "CMN12.03", "CMN59.01", "2020"  # undergrad defaults
+
+
+class SugangError(Exception):
+    pass
+
+
+def _input_value(html, name):
+    m = re.search(r'<input[^>]*name=["\']%s["\'][^>]*>' % re.escape(name), html or "")
+    if not m:
+        return None
+    v = re.search(r'value=["\']([^"\']*)["\']', m.group(0))
+    return v.group(1) if v else ""
+
+
+def current_term(today=None):
+    """(year, season) of the running semester: Mar-Jun spring, Jul-Aug summer, Sep-Dec fall, Jan-Feb winter of last year."""
+    import datetime
+    d = today or datetime.date.today()
+    if 3 <= d.month <= 6:
+        return d.year, "spring"
+    if 7 <= d.month <= 8:
+        return d.year, "summer"
+    if d.month >= 9:
+        return d.year, "fall"
+    return d.year - 1, "winter"
+
+
+def parse_registered(text):
+    """listDown.do JSON -> [{code, sec, title, credits}]. Raises SugangError on a login page."""
+    t = (text or "").strip()
+    if not t:
+        return []
+    if t.startswith("<") or "비정상적인" in t or "<html" in t[:500].lower():
+        raise SugangError("sugang session expired / logged in elsewhere")
+    try:
+        data = json.loads(t)
+    except ValueError:  # the server sometimes doubles quotes; only repair when plain JSON fails ("" is also a valid empty value)
+        data = json.loads(t.replace('""', '"'))
+    out = []
+    for it in data.get("user", []) or []:
+        code = (it.get("SBJT_NO") or "").strip()
+        if not code:
+            continue
+        try:
+            cr = float(it.get("PNT") or 0)
+        except ValueError:
+            cr = 0
+        out.append({"code": code, "sec": (it.get("CLSS_NO") or "").strip(),
+                    "title": (it.get("SBJT_ENG_NM") or it.get("SBJT_NM") or "").strip(), "credits": cr})
+    return out
+
+
+class Sugang:
+    def __init__(self):
+        self.s = httpx.Client(follow_redirects=True, timeout=20, headers={"User-Agent": UA})
+        self.csrf = ""
+        self.student_no = ""
+
+    def close(self):
+        try:
+            self.s.close()
+        except Exception:
+            pass
+
+    def _ajax(self, referer):
+        h = {"X-Requested-With": "XMLHttpRequest", "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+             "Origin": SUGANG, "Referer": referer}
+        if self.csrf:
+            h["X-CSRF-TOKEN"] = self.csrf
+        return h
+
+    def _form(self, referer):
+        return {"Content-Type": "application/x-www-form-urlencoded", "Origin": SUGANG, "Referer": referer}
+
+    def login(self, user, pwd, lang="en"):
+        login_url = f"{SUGANG}/login.jsp"
+        r = self.s.get(login_url)
+        self.csrf = _input_value(r.text, "_csrf") or ""
+        aj = self._ajax(login_url)
+        self.s.post(f"{SUGANG}/ajax/EnrCom/selectStudYn.do", data={"LOGIN_ID": user}, headers=aj)
+        self.s.post(f"{SUGANG}/ajax/EnrCom/loginCount.do", data={
+            "_csrf": self.csrf, "j_division": "UDGIST", "j_selection": "", "j_username": user, "j_password": pwd,
+            "j_language": lang, "username": user, "passwordTest": pwd}, headers=aj)
+        self.s.post(f"{SUGANG}/ajax/EnrCom/loginHisChk.do", data={"LOGIN_ID": user}, headers=aj)
+        r = self.s.post(f"{SUGANG}/sso/loginApiProc.jsp", data={"_csrf": self.csrf, "LoginID": user, "Password": pwd, "Language": lang},
+                        headers=self._form(login_url))
+        if 'id="sendForm"' not in r.text and "id='sendForm'" not in r.text:
+            raise SugangError("sugang login failed")
+        j_user = _input_value(r.text, "j_username") or user
+        j_div = _input_value(r.text, "j_division") or "DGISTSSOAPI"
+        j_pass = _input_value(r.text, "j_password") or ""
+        j_lang = _input_value(r.text, "j_language") or lang
+        selection = _input_value(r.text, "j_selection") or "CMN06.06CMN59.01CMN07.S01"
+        ri = self.s.post(f"{SUGANG}/ajax/EnrCom/selectLoginUserInfo.do", data={"loginId": user, "selection": selection}, headers=aj)
+        try:
+            lid = str(ri.json().get("LOGIN_ID", ""))
+            if lid.isdigit():
+                self.student_no = lid
+        except ValueError:
+            pass
+        self.s.post(f"{SUGANG}/j_spring_security_check", data={"j_username": j_user, "j_division": j_div, "j_password": j_pass,
+                    "j_selection": selection, "j_language": j_lang}, headers=self._form(f"{SUGANG}/sso/loginApiProc.jsp"))
+        for url, menu in ((f"{SUGANG}/ucr/ucrePreTlsnAplyMngt/index.do", "STUD_PRE_TLSN_APLY"), (f"{SUGANG}/ucr/ucreTlsnAplymMngt/index.do", "STUD_TLSN_APLY")):
+            if self.student_no:
+                break
+            ri = self.s.post(url, data={"commonMenuId": menu}, headers=self._form(f"{SUGANG}/logInOutResult.jsp"))
+            m = re.search(r"studNo\s*=\s*['\"](\d+)['\"]", ri.text)
+            if m:
+                self.student_no = m.group(1)
+        if not self.student_no:
+            raise SugangError("sugang: no student number")
+
+    def registered(self, year, season, lang="en"):
+        """Courses registered in one semester (ucreTlsnAplymMngt/listDown.do)."""
+        referer = f"{SUGANG}/ucr/ucreTlsnAplymMngt/index.do?language={lang}"
+        data = {"pageNum": "1", "pageSize": "9999", "sortName": "", "sortOrder": "", "commonMenuId": "STUD_TLSN_APLY",
+                "commonProgramId": "UcreTlsnAplyMngt", "sttsMenuYn": "N", "dummytext": "", "searchYear": str(year),
+                "searchOrgnClsfDcd": SUGANG_ORGN, "searchTerm": TERM_CODE[season], "searchStdNo": self.student_no,
+                "searchPosiCors": SUGANG_CORS, "searchLang": lang, "searchCuriShyy": SUGANG_CURI_SHYY, "checkSchgL": "",
+                "_search": "false", "nd": str(int(time.time() * 1000)), "rows": "9999", "page": "1", "sidx": "", "sord": "asc"}
+        r = self.s.post(f"{SUGANG}/ucr/ucreTlsnAplymMngt/listDown.do", data=data, headers=self._ajax(referer), timeout=30)
+        return parse_registered(r.text)
+
+
+def current_registered(user, pwd, today=None):
+    """-> {year, season, courses:[{code, sec, title, credits}]} for the running semester (raises on failure)."""
+    year, season = current_term(today)
+    sg = Sugang()
+    try:
+        sg.login(user, pwd)
+        return {"year": year, "season": season, "courses": sg.registered(year, season)}
+    finally:
+        sg.close()
+
+
 def main():
     ap = argparse.ArgumentParser(description="Courses taken per semester, from the DGIST portal")
     ap.add_argument("--send", choices=["email", "sms"], default="email", help="where DGIST sends the 2FA code")

@@ -98,14 +98,56 @@ def rate_ok(ip):
         return True
 
 
-def finish(portal):
+def start_current(user, pwd):
+    """Fetch the running semester's registered courses (sugang) in the background, while the 2FA step runs.
+    The password lives only in this thread's arguments and is dropped when the login is done."""
+    box = {"current": None, "warning": None}
+
+    def run(u, p):
+        try:
+            box["current"] = ft.current_registered(u, p)
+        except Exception as e:  # never fail the import because of sugang; never echo request data
+            box["warning"] = f"this semester's registered courses could not be read ({type(e).__name__})"
+        finally:
+            del p
+
+    t = threading.Thread(target=run, args=(user, pwd), daemon=True)
+    box["thread"] = t
+    t.start()
+    return box
+
+
+def add_current(res, box, wait=25):
+    """Merge the sugang result into the import result: current = running semester, inProgress = its codes."""
+    res.setdefault("warnings", [])
+    if not box:
+        return res
+    box["thread"].join(timeout=wait)
+    cur = box.get("current")
+    if box["thread"].is_alive():
+        res["warnings"].append("this semester's registered courses took too long, skipped")
+    elif box.get("warning"):
+        res["warnings"].append(box["warning"])
+    if cur and cur.get("courses"):
+        done = set(res.get("done", []))
+        prog = list(res.get("inProgress", []))
+        for c in cur["courses"]:
+            if c["code"] not in done and c["code"] not in prog:
+                prog.append(c["code"])
+        res["inProgress"] = prog
+        res["current"] = {"year": cur["year"], "season": cur["season"],
+                          "courses": [{"code": c["code"], "title": c.get("title", ""), "credits": c.get("credits", 0)} for c in cur["courses"]]}
+    return res
+
+
+def finish(portal, box=None):
     portal.stud_session()
     res = ft.taken_courses(portal.course_records())
     no = portal.student_no or ""
     res["cohort"] = int(no[:4]) if no[:4].isdigit() else None
     first = next((t for t in res["terms"] if t["season"] in ("spring", "fall")), None)
     res["intake"] = first["season"] if first else "spring"
-    return res
+    return add_current(res, box)
 
 
 def api_start(body, ip):
@@ -119,13 +161,15 @@ def api_start(body, ip):
     if user.isdigit():
         raise ApiError(400, "use your portal login ID (e.g. name.surname), not the student number")
     portal = ft.Portal()
+    box = None
     try:
         portal.login(user, pwd)
+        box = start_current(user, pwd)  # sugang needs the same password; start it before it is dropped
         since = portal.request_code(via)
         if d.get("gmailUser") and d.get("gmailPass"):  # automatic: read the code from Gmail
             code = ft.code_from_gmail(str(d["gmailUser"]), str(d["gmailPass"]), since, wait=120)
             portal.submit_code(code)
-            return {"done": True, "result": finish(portal)}
+            return {"done": True, "result": finish(portal, box)}
     except ft.AuthError as e:
         raise ApiError(401, str(e))
     except Exception as e:  # network / IMAP; never echo request data
@@ -135,7 +179,7 @@ def api_start(body, ip):
         d.clear()
     sid = secrets.token_urlsafe(24)
     with lock:
-        sessions[sid] = {"portal": portal, "exp": time.time() + SESSION_TTL, "tries": 0, "ip": ip}
+        sessions[sid] = {"portal": portal, "exp": time.time() + SESSION_TTL, "tries": 0, "ip": ip, "current": box}
     return {"done": False, "sid": sid, "via": via, "expiresIn": SESSION_TTL}
 
 
@@ -165,7 +209,7 @@ def api_code(body, ip):
             sessions.pop(sid, None)
         raise ApiError(503, f"{type(e).__name__}: {str(e)[:160]}")
     try:
-        return {"done": True, "result": finish(s["portal"])}
+        return {"done": True, "result": finish(s["portal"], s.get("current"))}
     except Exception as e:
         raise ApiError(503, f"logged in, but could not read the course list: {str(e)[:160]}")
     finally:
