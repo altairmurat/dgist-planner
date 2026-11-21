@@ -347,7 +347,6 @@
   }
   window.PlannerConfetti = confetti;
   // confetti when the wizard finishes or the student becomes graduation-ready
-  document.addEventListener("click", (e) => { if (e.target.closest("[data-finish]")) setTimeout(() => confetti(140), 150); }, true);
   let wasGrad = null;
 
   /* ================= count-up numbers ================= */
@@ -370,12 +369,9 @@
   document.addEventListener("planner:render", (e) => {
     headerButtons();
     syncSettings(e.detail);
-    requestAnimationFrame(() => {
-      const b = document.querySelector(".hero-ring-text b"); if (b) countUp(b, "ring");
-      document.querySelectorAll(".tile-num").forEach((t, i) => countUp(t, "tile" + i));
-    });
+
     const ev = e.detail && e.detail.evaluation;
-    if (ev) { if (wasGrad === false && ev.graduated) { confetti(220); toast("🎓 You have everything you need to graduate!"); } wasGrad = ev.graduated; }
+    if (ev) { if (wasGrad === false && ev.graduated) toast("🎓 You have everything you need to graduate"); wasGrad = ev.graduated; }
     if (drawerCode) setTimeout(() => drawerCode && drawCourse(), 60);
   });
 })();
