@@ -202,7 +202,7 @@
     const cur = r.current && r.current.courses && r.current.courses.length ? r.current : null;
     const terms = (r.terms || []).map((t) => `<li><b>${esc(t.year)} ${esc(t.season)}</b> ${t.courses.map((c) => esc(c.code) + (c.grade ? ` <span style="opacity:.6">${esc(c.grade)}</span>` : "")).join(", ")}</li>`).join("");
     const c = shell(`<h2 id="pi-title">Found ${r.done.length} passed course${r.done.length === 1 ? "" : "s"}</h2>
-      <p>${r.cohort ? `Enrolled ${esc(r.cohort)} (${r.intake === "fall" ? "fall intake" : "spring intake"}) · ` : ""}${r.semestersDone} semester${r.semestersDone === 1 ? "" : "s"} completed${r.failed && r.failed.length ? ` · not counted: ${r.failed.map(esc).join(", ")}` : ""}${r.inProgress && r.inProgress.length ? ` · in progress: ${r.inProgress.map(esc).join(", ")}` : ""}</p>
+      <p>${r.cohort ? `Enrolled ${esc(r.cohort)}${r.intake ? ` (${r.intake === "fall" ? "fall intake" : "spring intake"})` : ""} · ` : ""}${r.semestersDone} semester${r.semestersDone === 1 ? "" : "s"} completed${r.failed && r.failed.length ? ` · not counted: ${r.failed.map(esc).join(", ")}` : ""}${r.inProgress && r.inProgress.length ? ` · in progress: ${r.inProgress.map(esc).join(", ")}` : ""}</p>
       <ul class="pi-terms">${terms}</ul>
       ${cur ? `<div class="pi-current"><b>This semester (in progress): ${esc(cur.year)} ${esc(cur.season)}</b>
         <ul class="pi-terms">${cur.courses.map((x) => `<li>${esc(x.code)} <span style="opacity:.7">${esc(x.title || "")}</span> <span style="opacity:.6">${esc(x.credits)} cr</span></li>`).join("")}</ul>

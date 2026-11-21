@@ -228,7 +228,7 @@ def api_resume(body, ip):
     no = portal.student_no or ""
     res["cohort"] = int(no[:4]) if no[:4].isdigit() else None
     first = next((t for t in res["terms"] if t["season"] in ("spring", "fall")), None)
-    res["intake"] = first["season"] if first else "spring"
+    res["intake"] = first["season"] if first else None  # no regular term yet: unknown, the client keeps the picked intake
     box = {"current": None, "warning": None, "sugang": sug}
     if sug:
         try:
@@ -247,7 +247,7 @@ def finish(portal, box=None):
     no = portal.student_no or ""
     res["cohort"] = int(no[:4]) if no[:4].isdigit() else None
     first = next((t for t in res["terms"] if t["season"] in ("spring", "fall")), None)
-    res["intake"] = first["season"] if first else "spring"
+    res["intake"] = first["season"] if first else None  # no regular term yet: unknown, the client keeps the picked intake
     return add_current(res, box)
 
 

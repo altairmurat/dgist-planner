@@ -312,6 +312,7 @@
   function hostedLink() {
     const c = S.ctx(), p = c.profile;
     const q = new URLSearchParams({ sem: p.semestersDone, cohort: p.cohort, intake: p.intake || "spring", track: p.track, max: p.maxCredits });
+    if (p.track2 && p.track2Mode && p.track2Mode !== "none") { q.set("track2", p.track2); q.set("mode", p.track2Mode); }
     if (c.done.size) q.set("done", [...c.done].join(","));
     return pub + "?" + q.toString() + "#courses";
   }

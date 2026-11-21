@@ -407,6 +407,7 @@ body.wiz-open { overflow: hidden; }
 .wiz-steps li.done { color: var(--ok); }
 .wiz-steps li.done span { background: var(--ok-soft); color: var(--ok); }
 .wiz-body { animation: fadeIn .25s ease; }
+.wiz-body.still { animation: none; } /* redraw within the same step (a chip was picked): no fade */
 .wiz-title { font-size: 32px; font-weight: 800; letter-spacing: -.03em; margin: 0 0 8px; }
 .wiz-sub { font-size: var(--fs-md); color: var(--muted); margin: 0 0 26px; }
 .wiz-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 30px; padding-top: 22px; border-top: 1px solid var(--line-2); }

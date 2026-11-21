@@ -313,6 +313,10 @@
     if (q.has("sem")) state.profile.semestersDone = +q.get("sem") || 0;
     if (q.has("cohort")) state.profile.cohort = +q.get("cohort") || state.profile.cohort;
     if (q.has("track")) state.profile.track = q.get("track");
+    if (q.has("track2")) {
+      state.profile.track2 = q.get("track2");
+      state.profile.track2Mode = state.profile.track2 ? (q.get("mode") === "minor" ? "minor" : "major") : "none";
+    }
     if (q.has("max")) state.profile.maxCredits = +q.get("max") || 18;
     if (q.has("intake")) state.profile.intake = q.get("intake") === "fall" ? "fall" : "spring";
     if (q.has("sem") || q.has("cohort") || q.has("intake")) state.target = null; // recompute from the imported profile

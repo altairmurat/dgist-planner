@@ -71,6 +71,13 @@
     drawWizard();
   }
   function closeWizard() {
+    // keep whatever was picked, even if the wizard is left early (✕, backdrop, Esc, portal import)
+    if (W && W.step < 3) {
+      const p = { ...W.p, track2Mode: W.p.track2 ? W.p.track2Mode : "none" };
+      const cur = S.ctx().profile;
+      if (["track", "track2", "track2Mode", "cohort", "semestersDone", "maxCredits", "intake"].some((k) => String(p[k]) !== String(cur[k]))) applyProfile(p);
+    }
+    W = null;
     const el = $("wiz"); if (el) el.remove();
     document.body.classList.remove("wiz-open");
     markSeen();
@@ -160,7 +167,7 @@
     const scroll = card.scrollTop;
     card.querySelector(".wiz-inner").innerHTML = `
         <ol class="wiz-steps">${dots}</ol>
-        <div class="wiz-body">${body}</div>
+        <div class="wiz-body${stepChanged ? "" : " still"}">${body}</div>
         ${next ? `<div class="wiz-foot">
           ${W.step > 0 ? `<button type="button" class="btn btn-ghost btn-lg" data-back>← Back</button>` : `<button type="button" class="link-btn" data-close>Skip for now</button>`}
           <button type="button" class="btn btn-lg" data-next ${canNext ? "" : "disabled"}>${next}</button></div>` : ""}`;
@@ -199,7 +206,7 @@
         if (W.coursesMode === "paste" && W.paste.trim()) setField("doneInput", W.paste, "input");
         W.step = 3;
         // app.js debounces the paste box (250 ms) — wait for its render before showing the summary
-        setTimeout(drawWizard, 450);
+        setTimeout(() => { if (W && $("wiz")) drawWizard(); }, 450);
         return;
       }
       W.step++;
@@ -281,7 +288,7 @@
   let opened = false;
   document.addEventListener("planner:render", () => {
     decorate();
-    if (!opened && !seen() && !/[?&]done=/.test(location.search)) { opened = true; setTimeout(openWizard, 250); }
+    if (!opened && !seen() && !/[?&](done|sem|cohort)=/.test(location.search)) { opened = true; setTimeout(openWizard, 250); }
   });
   window.PlannerWizard = { open: openWizard };
 })();
