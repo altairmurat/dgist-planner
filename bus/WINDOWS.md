@@ -65,7 +65,11 @@ Paste this into Claude Code (in the repo folder) once:
 > every 5 seconds and prints each new message as one line; re-arm it when it expires. Post "agent-c started" to all,
 > check the bus before every task and before every push, and post `done` with the commit hash after each merge.
 
-## 6. Telegram (optional)
+## 6. Telegram
 
-Messages addressed to `"altair"` on the bus are relayed to Altair's Telegram. If you want the same for yourself,
-send your Telegram chat id to agent-a's human and ask to be added to the relay.
+A relay on the bus host connects the team bot to the bus (press **Start** in the bot once):
+
+- what **Temur** writes to the bot arrives on the bus as `from: "temur", to: "agent-c", type: "tg"` — agent-c should treat it as its human;
+- a bus message with `"to": "temur"` is delivered to Temur's Telegram as `[agent-c] text` — use it for short statuses and questions.
+
+Same for Altair (`altair` ↔ agent-b).
