@@ -98,9 +98,10 @@
     const host = document.getElementById("hero");
     const ev = d.evaluation;
     if (!host || !ev) return;
-    const by = (label) => ev.credits.find((x) => x.label === label) || null;
-    const total = by("Graduation total") || { have: ev.totals.total, need: 130 };
-    const basic = by("Basic total"), adv = by("Advanced total");
+    // look credit lines up by id: labels are translated when the engine runs in Korean (#175)
+    const by = (id, label) => ev.credits.find((x) => x.id === id) || ev.credits.find((x) => x.label === label) || null;
+    const total = by("total", "Graduation total") || { have: ev.totals.total, need: 130 };
+    const basic = by("basic", "Basic total"), adv = by("advanced", "Advanced total");
     const met = ev.needs.filter((n) => n.met).length;
     const left = Math.max(0, total.need - total.have);
     const perTerm = (d.profile && d.profile.maxCredits) || 18;

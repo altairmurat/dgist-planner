@@ -42,6 +42,31 @@ test.describe("language switch", () => {
     await expect(nav(page, "settings")).toContainText("설정");
   });
 
+  // bus #175: in Korean the overview card lost its 기초 / 심화 blocks because data.js looked credit lines up by the
+  // English label, which the engine translates in ko. Same data must give the same blocks and wheel colours.
+  const REPRO = "done=BE202,CSE405,BS203,BS103a,BS118,HSS118,BS120,HSS120,BS102a,GC102,BS115,BS114,BE101a&sem=2&cohort=2025&intake=fall";
+  async function heroAndWheel(page, lang) {
+    await page.goto(`./?lang=${lang}&${REPRO}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => window.__e2e && window.__e2e.renders > 0, null, { timeout: 25_000 });
+    await page.waitForTimeout(300);
+    return page.evaluate(() => ({
+      stats: [...document.querySelectorAll("#hero .hero-stats > *")].map((e) => e.textContent.replace(/\s+/g, " ").trim()),
+      hues: [...document.querySelectorAll(".w-legend li")].map((li) => li.style.getPropertyValue("--h")),
+    }));
+  }
+  for (const vp of [{ width: 1280, height: 860 }, { width: 390, height: 844 }]) {
+    test(`Korean overview card keeps every stat block (${vp.width}px)`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      const en = await heroAndWheel(page, "en");
+      const ko = await heroAndWheel(page, "ko");
+      expect(en.stats.length).toBe(4);
+      expect(ko.stats.length, `ko blocks: ${JSON.stringify(ko.stats)}`).toBe(en.stats.length);
+      for (const [i, label] of ["합계", "기초", "심화", "필수 과목"].entries()) expect(ko.stats[i]).toContain(label);
+      expect(ko.stats.map((s) => s.replace(/\D+/g, " ").trim())).toEqual(en.stats.map((s) => s.replace(/\D+/g, " ").trim()));
+      expect(ko.hues).toEqual(en.hues); // wheel colours come from credit ids, not translated labels
+    });
+  }
+
   test("?lang=ko works without storing anything and the wizard is Korean", async ({ browser }) => {
     const ctx = await browser.newContext();
     const p = await ctx.newPage();

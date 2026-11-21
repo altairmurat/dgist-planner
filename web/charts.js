@@ -16,11 +16,12 @@
 
   /* requirement / bucket colours (hue) */
   const HUE = { Math: 145, "Basic Engineering": 190, Humanities: 32, English: 48, Track: 225, Advanced: 275 };
+  // decide by the credit line id, never by c.label: labels come back translated when Planner.setLang("ko")
   const hueOf = (c) => {
-    if (/UGRP|Research/i.test(c.label)) return 335;
-    if (/Intern|Field/i.test(c.label)) return 10;
-    if (/Convergence|Non-Track/i.test(c.label)) return 275;
-    if (/2nd|minor/i.test(c.label)) return 255;
+    if (c.id === "ugrp" || c.id === "urp") return 335;
+    if (c.id === "intern") return 10;
+    if (c.id === "conv") return 275;
+    if (c.id === "t2") return 255;
     return HUE[c.group] != null ? HUE[c.group] : 210;
   };
   const BUCKET_HUE = { track: 225, track2: 255, bsci: 145, beng: 190, beng_el: 190, hss: 32, eng: 48, conv: 275, ugrp: 335, urp: 335, intern: 10 };
@@ -49,7 +50,8 @@
   // track name a credit line belongs to: "Track: <name>" → that track; "2nd major …" / "… minor" → profile.track2
   const trackOfLine = (c) => {
     if (c.group !== "Track") return null;
-    const m = /^Track:\s*(.+)$/.exec(c.label);
+    if (c.id === "t1") return curProfile ? curProfile.track : null;
+    const m = /^Track:\s*(.+)$/.exec(c.label); // older engine without ids
     if (m) return m[1].trim();
     return curProfile ? curProfile.track2 : null;
   };
@@ -59,9 +61,9 @@
     if (tn) return ev.needs.filter((n) => !n.met && n.track === tn && !n.trackBasic); // basic-science prereqs of a track aren't track credits
     const pats = needGroupsFor(c);
     const siblings = ev.credits.filter((x) => x.group === c.group && x.group !== "Totals").length;
-    const elective = /elective/i.test(c.label);
+    const elective = c.id ? c.id === "beng_el" : /elective/i.test(c.label);
     return ev.needs.filter((n) => !n.met && !n.track && pats.some((pt) => pt.startsWith("^") ? String(n.group).startsWith(pt.slice(1)) : n.group === pt))
-      .filter((n) => siblings < 2 || /elective/i.test(`${n.label} ${n.why || ""}`) === elective);
+      .filter((n) => siblings < 2 || /elective/i.test(n.why || n.label || "") === elective /* why is the untranslated id */);
   };
   const missingCourses = (ev, c) => openNeeds(ev, c).map((n) => n.label);
   function drawWheel(d) {
@@ -75,7 +77,7 @@
     const mandLeft = (c) => openNeeds(ev, c).reduce((s, n) => s + Math.min(...(n.any || n.all || []).map((code) => ((d.cat.courses[code] || {}).credits) || 3), 3), 0);
     const leftOf = (c) => c.synthetic ? c.need : c.left != null ? c.left : Math.max(0, c.need - c.have, mandLeft(c)); // engine's left = single source of truth
     const doneOf = (c) => Math.max(0, c.need - leftOf(c));
-    const total = ev.credits.find((c) => c.label === "Graduation total") || { have: ev.totals.total, need: 130 };
+    const total = ev.credits.find((c) => c.id === "total" || c.label === "Graduation total") || { have: ev.totals.total, need: 130 };
     const sumLeft = lines.reduce((s, c) => s + leftOf(c), 0);
     const left = Math.max(Math.max(0, total.need - total.have), sumLeft);
     // credits still needed for 130 that no specific requirement asks for → their own slice, so the slices add up to the centre
