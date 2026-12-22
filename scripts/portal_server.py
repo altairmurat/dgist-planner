@@ -469,6 +469,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.path in ("/ping", "/health"):
+            return self._json(200, {"status": "ok", "ts": int(time.time())})
         if self.path == "/api/portal/key":
             return self._json(200, {"kid": KEY_ID, "alg": "RSA-OAEP-256+A256GCM", "pem": PUB_PEM})
         if self.path == "/api/portal/saved":
@@ -492,6 +494,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_HEAD(self):
         path = urlparse(self.path).path
+        if path in ("/ping", "/health", "/"):
+            self.send_response(200)
+            return self.end_headers()
         if ".." in path or not path.startswith(PUBLIC_PREFIXES) or "/." in path:
             self.send_response(404)
             return self.end_headers()

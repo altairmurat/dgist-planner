@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Schedule builder · DGIST Planner</title>
+  <script>try { const t = localStorage.getItem("dgistPlanner.theme"); if (t && t !== "system") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="schedule.css">
+</head>
+<body class="sb-body">
+  <!-- ============ top bar ============ -->
+  <header class="sb-top">
+    <a class="sb-brand" href="index.html" title="Back to the planner">
+      <span class="logo">D</span>
+      <span class="sb-brand-text"><strong>Schedule builder</strong><small id="sbTermLine">Loading…</small></span>
+    </a>
+    <div class="sb-plans" id="sbPlans" role="tablist" aria-label="My plans"></div>
+    <div class="sb-actions">
+      <button type="button" class="sb-btn" id="sbImportBtn" title="Paste a plan link or code"><span>📥</span><b>Import</b></button>
+      <button type="button" class="sb-btn" id="sbCopyBtn" title="Copy the plan as text"><span>📋</span><b>Copy text</b></button>
+      <button type="button" class="sb-btn" id="sbImageBtn" title="Download the timetable as a picture"><span>🖼️</span><b>Save image</b></button>
+      <button type="button" class="sb-btn sb-btn-primary" id="sbShareBtn" title="Copy a link to this plan"><span>🔗</span><b>Share link</b></button>
+      <button type="button" class="sb-btn sb-icon" id="sbThemeBtn" title="Switch theme">🌓</button>
+      <a class="sb-btn sb-icon" href="index.html" title="Back to the planner">🏠</a>
+    </div>
+  </header>
+
+  <div id="sbShared" class="sb-shared" hidden></div>
+
+  <div class="sb-layout">
+    <!-- ============ course catalog ============ -->
+    <aside class="sb-catalog" aria-label="Offered courses">
+      <div class="sb-cat-head">
+        <div class="sb-cat-title">
+          <h2>Offered courses</h2>
+          <span class="sb-verified" id="sbVerified" title="Every course here is in the official Offered Courses list">✔ 100% offered</span>
+        </div>
+        <label class="sb-search">
+          <span aria-hidden="true">🔍</span>
+          <input id="sbQ" type="search" placeholder="Search code, title, professor…  ( / )" autocomplete="off">
+        </label>
+        <div class="sb-chips" id="sbCatChips">
+          <button type="button" class="sb-chip on" data-cat="all">All</button>
+          <button type="button" class="sb-chip" data-cat="Basic">Basic</button>
+          <button type="button" class="sb-chip" data-cat="Advanced">Advanced</button>
+          <button type="button" class="sb-chip" data-cat="research">Research</button>
+        </div>
+        <div class="sb-filter-row">
+          <select id="sbTrack" class="sb-select" aria-label="Track"><option value="">All tracks</option></select>
+          <select id="sbSort" class="sb-select" aria-label="Sort">
+            <option value="code">Sort: code</option>
+            <option value="title">Sort: title</option>
+            <option value="credits">Sort: credits</option>
+          </select>
+        </div>
+        <div class="sb-toggles">
+          <label class="sb-toggle"><input type="checkbox" id="sbFits"><span></span>Only what fits my week</label>
+          <label class="sb-toggle"><input type="checkbox" id="sbEng"><span></span>English only</label>
+        </div>
+      </div>
+      <div class="sb-count" id="sbCount"></div>
+      <div class="sb-list" id="sbList"><div class="sb-skel"></div><div class="sb-skel"></div><div class="sb-skel"></div></div>
+    </aside>
+
+    <!-- ============ timetable ============ -->
+    <main class="sb-main">
+      <section class="sb-card sb-tt-card">
+        <div class="sb-tt-head">
+          <div class="sb-plan-name">
+            <input id="sbPlanName" class="sb-name-input" maxlength="40" aria-label="Plan name" spellcheck="false">
+            <span class="sb-saved" id="sbSaved">Saved</span>
+          </div>
+          <div class="sb-legend">
+            <span><i class="dot d-high"></i>Same prof, same season</span>
+            <span><i class="dot d-medium"></i>Likely</span>
+            <span><i class="dot d-low"></i>Rough guess</span>
+          </div>
+        </div>
+        <div class="sb-tt-wrap"><div id="sbGrid" class="sb-grid"></div></div>
+        <p class="sb-foot">⏱️ Courses come from the official list, so they <b>will</b> run. Day, time and room are predicted from past semesters until the timetable is published. Click a block to change its section or fix its time.</p>
+      </section>
+    </main>
+
+    <!-- ============ summary ============ -->
+    <aside class="sb-side" aria-label="Plan summary">
+      <section class="sb-card sb-sum">
+        <div class="sb-gauge" id="sbGauge"></div>
+        <div class="sb-split" id="sbSplit"></div>
+      </section>
+      <section class="sb-card">
+        <div class="sb-side-head"><h3>In this plan</h3><button type="button" class="sb-link" id="sbClear">Clear</button></div>
+        <div id="sbPicked" class="sb-picked"></div>
+      </section>
+      <section class="sb-card" id="sbTbaCard" hidden>
+        <div class="sb-side-head"><h3>No fixed time yet</h3></div>
+        <div id="sbTba" class="sb-picked"></div>
+      </section>
+      <section class="sb-card">
+        <div class="sb-side-head"><h3>Notes</h3></div>
+        <textarea id="sbNote" class="sb-note" rows="3" placeholder="Anything to remember, e.g. “ask prof about seat”"></textarea>
+      </section>
+    </aside>
+  </div>
+
+  <!-- popover / modal hosts -->
+  <div id="sbPop" class="sb-pop" hidden></div>
+  <div id="sbModal" class="sb-modal" hidden></div>
+  <div id="sbToast" class="sb-toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="schedule.js"></script>
+</body>
+</html>
